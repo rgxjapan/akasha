@@ -1,0 +1,445 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  Download,
+  ExternalLink,
+  Globe,
+  Heart,
+  Loader2,
+  Play,
+  Star,
+} from 'lucide-react';
+import { useApp } from '@/context/AppContext';
+import { titleGradient } from '@/lib/api';
+import type { OnlineChapter, OnlineMangaDetail, OnlineMangaItem } from '@/lib/types';
+
+export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMangaItem }) {
+  const {
+    goBack,
+    openOnlineSeries,
+    openOnlineReader,
+    isOnlineFavorite,
+    toggleOnlineFavorite,
+    settings,
+    refreshAll,
+    toast,
+  } = useApp();
+
+  const [loading, setLoading] = useState(true);
+  const [detail, setDetail] = useState<OnlineMangaDetail | null>(null);
+  const [langFilter, setLangFilter] = useState<string>('auto');
+  const [sortAsc, setSortAsc] = useState(true);
+  const [downloading, setDownloading] = useState<Record<string, { cur: number; tot: number }>>({});
+  const [downloaded, setDownloaded] = useState<Record<string, boolean>>({});
+
+  const includeNsfw = settings?.showOnlineNsfw ?? false;
+  const preferredLang = settings?.onlineLanguage ?? 'prefer_en';
+
+  useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setDetail(null);
+    setDownloaded({});
+    setLangFilter('auto');
+    window.tanko
+      .getOnlineMangaDetail(initialItem, includeNsfw)
+      .then(async (res) => {
+        if (!alive) return;
+        setDetail(res);
+        if (preferredLang === 'all') {
+          setLangFilter('all');
+        } else if (res.availableLanguages.includes('en')) {
+          setLangFilter('en');
+        } else {
+          setLangFilter('all');
+        }
+        // Check which chapters are already downloaded locally on disk
+        if (res.chapters.length > 0) {
+          const savedIds = await window.tanko
+            .checkDownloadedOnlineChapters(
+              res.item.title,
+              res.chapters.map((c) => ({ id: c.id, chapter: c.chapter, title: c.title }))
+            )
+            .catch(() => [] as string[]);
+          if (alive && savedIds.length > 0) {
+            const map: Record<string, boolean> = {};
+            for (const id of savedIds) map[id] = true;
+            setDownloaded(map);
+          }
+        }
+      })
+      .catch(() => {
+        if (alive) toast('Failed to load online manga details', 'error');
+      })
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [initialItem, includeNsfw, preferredLang, toast]);
+
+  useEffect(() => {
+    return window.tanko.onOnlineDownloadProgress((p) => {
+      setDownloading((prev) => ({
+        ...prev,
+        [p.chapterId]: { cur: p.current, tot: p.total },
+      }));
+    });
+  }, []);
+
+  const item = detail?.item ?? initialItem;
+  const allChapters = detail?.chapters ?? [];
+  const availableLanguages = detail?.availableLanguages ?? [];
+
+  const filteredChapters = useMemo(() => {
+    if (langFilter === 'all' || langFilter === 'auto') return allChapters;
+    return allChapters.filter((c) => c.language === langFilter);
+  }, [allChapters, langFilter]);
+
+  const displayedChapters = sortAsc ? filteredChapters : [...filteredChapters].reverse();
+
+  const handleDownload = async (ch: OnlineChapter) => {
+    if (downloading[ch.id]) return;
+    setDownloading((prev) => ({ ...prev, [ch.id]: { cur: 0, tot: ch.pages } }));
+    try {
+      const res = await window.tanko.downloadOnlineChapter(item, ch);
+      setDownloaded((prev) => ({ ...prev, [ch.id]: true }));
+      // Refresh silently only if already viewing local later; no noisy toast/rescan storm
+      void refreshAll;
+      toast(
+        `Saved Ch. ${ch.chapter ?? '?'} (${res.pageCount}p) to Local Downloads`,
+        'success'
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Download failed', 'error');
+    } finally {
+      setDownloading((prev) => {
+        const next = { ...prev };
+        delete next[ch.id];
+        return next;
+      });
+    }
+  };
+
+  const chapterLabel = (ch: OnlineChapter) => {
+    const num = ch.chapter ? `Chapter ${ch.chapter}` : 'One-Shot';
+    const vol = ch.volume ? `Vol. ${ch.volume} · ` : '';
+    return `${vol}${num}${ch.title ? ` — ${ch.title}` : ''}`;
+  };
+
+  const mangadexUrl = detail?.mangadexId
+    ? `https://mangadex.org/title/${detail.mangadexId}`
+    : null;
+
+  return (
+    <div className="view-container">
+      <button
+        className="btn btn-subtle btn-sm"
+        style={{ marginBottom: 14, marginLeft: -8 }}
+        onClick={goBack}
+      >
+        <ArrowLeft size={15} /> Back
+      </button>
+
+      {/* Hero Header */}
+      <section className="detail-hero">
+        {(item.bannerUrl || item.coverUrl) && (
+          <div
+            className="hero-bg"
+            style={{ backgroundImage: `url("${item.bannerUrl || item.coverUrl}")` }}
+          />
+        )}
+        <div className="hero-scrim" />
+
+        <div className="detail-cover">
+          {item.coverUrl ? (
+            <img src={item.coverUrl} alt={item.title} decoding="async" />
+          ) : (
+            <div
+              className="series-poster-fallback"
+              style={{ background: titleGradient(item.title) }}
+            >
+              {item.title}
+            </div>
+          )}
+        </div>
+
+        <div className="detail-info">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+            <span className="badge badge-accent">{item.formatLabel}</span>
+            {item.status !== 'unknown' && (
+              <span className="badge badge-dark">{item.status}</span>
+            )}
+            <span className="badge badge-dark">
+              <Globe size={10} /> {item.source === 'anilist' ? 'AniList' : 'MangaDex'}
+            </span>
+            {item.isNsfw && <span className="badge badge-nsfw">18+</span>}
+            {item.rating != null && (
+              <span
+                className="badge badge-dark"
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+              >
+                <Star size={10} fill="#FBBF24" color="#FBBF24" /> {item.rating.toFixed(1)}
+              </span>
+            )}
+          </div>
+
+          <h1 className="detail-title">{item.title}</h1>
+
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '6px 14px',
+              marginTop: 8,
+              fontSize: 13.5,
+              color: 'var(--text-secondary)',
+            }}
+          >
+            {item.author && (
+              <span>
+                By <strong style={{ color: 'var(--text-primary)' }}>{item.author}</strong>
+              </span>
+            )}
+            {item.artist && item.artist !== item.author && <span>Art by {item.artist}</span>}
+            {item.year && <span>{item.year}</span>}
+          </div>
+
+          <p
+            className="selectable"
+            style={{
+              margin: '14px 0 18px',
+              maxWidth: 680,
+              fontSize: 13.5,
+              lineHeight: 1.6,
+              color: 'var(--text-secondary)',
+            }}
+          >
+            {item.synopsis || 'No synopsis available.'}
+          </p>
+
+          {(item.genres.length > 0 || item.tags.length > 0) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 18 }}>
+              {item.genres.map((g) => (
+                <span key={`g-${g}`} className="badge-subtle">
+                  {g}
+                </span>
+              ))}
+              {item.tags.slice(0, 8).map((t) => (
+                <span key={`t-${t}`} className="badge-subtle" style={{ opacity: 0.85 }}>
+                  #{t}
+                </span>
+              ))}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 'auto' }}>
+            <button
+              className="btn btn-primary btn-lg"
+              disabled={loading || filteredChapters.length === 0}
+              onClick={() => {
+                if (filteredChapters[0]) {
+                  openOnlineReader(item, filteredChapters[0], filteredChapters);
+                }
+              }}
+            >
+              <Play size={16} fill="currentColor" />
+              {filteredChapters.length > 0
+                ? `Start Reading (${filteredChapters[0].chapter ? `Ch. ${filteredChapters[0].chapter}` : 'One-Shot'} · ${filteredChapters[0].language.toUpperCase()})`
+                : loading
+                  ? 'Loading...'
+                  : 'No Direct Chapters'}
+            </button>
+            {mangadexUrl && (
+              <button
+                className="btn btn-secondary"
+                onClick={() => window.tanko.openExternal(mangadexUrl)}
+              >
+                <ExternalLink size={14} /> Open on MangaDex
+              </button>
+            )}
+            <button
+              className={`btn ${isOnlineFavorite(item.key) ? 'btn-primary' : 'btn-secondary'}`}
+              onClick={() => toggleOnlineFavorite(item)}
+              title={isOnlineFavorite(item.key) ? 'Remove from Online Favorites' : 'Add to Online Favorites'}
+            >
+              <Heart
+                size={14}
+                fill={isOnlineFavorite(item.key) ? 'currentColor' : 'none'}
+              />
+              {isOnlineFavorite(item.key) ? 'Favorited' : 'Favorite'}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* Chapters from MangaDex */}
+      <div className="section-header" style={{ marginTop: 14, flexWrap: 'wrap', gap: 10 }}>
+        <h2 className="section-title">
+          Readable Chapters ({loading ? '...' : filteredChapters.length})
+        </h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {availableLanguages.length > 1 && (
+            <select
+              className="select"
+              style={{ width: 150, height: 30, padding: '0 8px', fontSize: 12.5 }}
+              value={langFilter}
+              onChange={(e) => setLangFilter(e.target.value)}
+              aria-label="Filter chapter language"
+            >
+              <option value="all">All Languages ({allChapters.length})</option>
+              {availableLanguages.map((lang) => (
+                <option key={lang} value={lang}>
+                  {lang.toUpperCase()} ({allChapters.filter((c) => c.language === lang).length})
+                </option>
+              ))}
+            </select>
+          )}
+          {filteredChapters.length > 1 && (
+            <button className="btn btn-subtle btn-sm" onClick={() => setSortAsc((v) => !v)}>
+              Order: {sortAsc ? '1 → End' : 'Latest → 1'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {loading ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '24px 0', color: 'var(--text-secondary)' }}>
+          <Loader2 size={18} className="spin" color="var(--accent)" />
+          <span>Matching on MangaDex & loading readable chapters...</span>
+        </div>
+      ) : filteredChapters.length === 0 ? (
+        <div className="settings-card" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          <span className="settings-card-desc">
+            No directly readable chapters are hosted on MangaDex for this title (licensed/external-link chapters are skipped automatically).
+          </span>
+          {mangadexUrl && (
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => window.tanko.openExternal(mangadexUrl)}
+            >
+              <ExternalLink size={13} /> Check on MangaDex
+            </button>
+          )}
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          {displayedChapters.map((ch) => {
+            const prog = downloading[ch.id];
+            const isSaved = downloaded[ch.id];
+            return (
+              <div
+                key={ch.id}
+                className="chapter-row"
+                onClick={() => openOnlineReader(item, ch, filteredChapters)}
+              >
+                <div
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 8,
+                    background: 'rgba(var(--accent-rgb), 0.14)',
+                    color: 'var(--accent)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    flexShrink: 0,
+                  }}
+                >
+                  <Play size={13} fill="currentColor" />
+                </div>
+
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontWeight: 550, fontSize: 13.5, display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                    <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {chapterLabel(ch)}
+                    </span>
+                    <span className="badge badge-subtle" style={{ padding: '1px 6px', fontSize: 10 }}>
+                      {ch.language.toUpperCase()}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2 }}>
+                    {[
+                      `${ch.pages} pages`,
+                      ch.scanlationGroup,
+                      ch.publishedAt ? new Date(ch.publishedAt).toLocaleDateString() : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </div>
+                </div>
+
+                <button
+                  className={`btn btn-sm ${isSaved ? 'btn-subtle' : 'btn-secondary'}`}
+                  disabled={Boolean(prog)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDownload(ch);
+                  }}
+                  title="Download chapter as .cbz into your Local Downloads library"
+                >
+                  {prog ? (
+                    <>
+                      <Loader2 size={13} className="spin" />
+                      {prog.tot > 0 ? `${prog.cur}/${prog.tot}` : '...'}
+                    </>
+                  ) : isSaved ? (
+                    <>
+                      <Check size={13} /> Saved
+                    </>
+                  ) : (
+                    <>
+                      <Download size={13} /> Save CBZ
+                    </>
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* AniList Recommendations */}
+      {detail?.recommendations && detail.recommendations.length > 0 && (
+        <section style={{ marginTop: 32 }}>
+          <div className="section-header">
+            <h2 className="section-title">Recommended from AniList</h2>
+          </div>
+          <div className="series-grid size-compact">
+            {detail.recommendations.map((rec) => (
+              <div
+                key={rec.key}
+                className="series-card"
+                onClick={() => openOnlineSeries(rec)}
+              >
+                <div className="series-poster-wrap">
+                  {rec.coverUrl ? (
+                    <img
+                      className="series-poster-img"
+                      src={rec.coverUrl}
+                      alt={rec.title}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <div
+                      className="series-poster-fallback"
+                      style={{ background: titleGradient(rec.title) }}
+                    >
+                      <span>{rec.title}</span>
+                    </div>
+                  )}
+                </div>
+                <div className="series-card-title" title={rec.title}>
+                  {rec.title}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}
