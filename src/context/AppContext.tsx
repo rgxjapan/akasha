@@ -685,73 +685,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (info.accentColor) setSysAccent(info.accentColor);
     });
 
-    // Global Panic Button Hotkey: immediately hide/show NSFW manga & exit NSFW reader
-  useEffect(() => {
-    const panicCode = settings?.panicHotkey ?? 'Backquote';
-    if (!panicCode || panicCode === 'none') return;
-
-    const onPanicKeyDown = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        e.target instanceof HTMLSelectElement
-      ) {
-        return;
-      }
-      if (e.code !== panicCode || e.repeat) return;
-      e.preventDefault();
-      e.stopPropagation();
-
-      const currentlyVisible = Boolean(settings?.showNsfw || settings?.showOnlineNsfw);
-      const next = !currentlyVisible;
-
-      if (!next) {
-        // Immediately close any open NSFW reader or detail view
-        if (activeReaderChapter) {
-          const activeSeries = series.find((s) =>
-            s.latestChapterId === activeReaderChapter.chapterId ||
-            s.resumeChapterId === activeReaderChapter.chapterId ||
-            s.id === selectedSeriesId
-          );
-          if (!activeSeries || activeSeries.isNsfw) {
-            setActiveReaderChapter(null);
-          }
-        }
-        if (activeOnlineReader?.manga.isNsfw) {
-          setActiveOnlineReader(null);
-        }
-        if (selectedSeriesId != null) {
-          const sel = series.find((s) => s.id === selectedSeriesId);
-          if (sel?.isNsfw) setSelectedSeriesId(null);
-        }
-        if (selectedOnlineItem?.isNsfw) {
-          setSelectedOnlineItem(null);
-        }
-      }
-
-      void updateSettings({ showNsfw: next, showOnlineNsfw: next });
-      toast(
-        next ? 'NSFW reading enabled (Panic key)' : 'Panic: NSFW hidden immediately',
-        next ? 'info' : 'success'
-      );
-    };
-
-    window.addEventListener('keydown', onPanicKeyDown, true);
-    return () => window.removeEventListener('keydown', onPanicKeyDown, true);
-  }, [
-    settings?.panicHotkey,
-    settings?.showNsfw,
-    settings?.showOnlineNsfw,
-    activeReaderChapter,
-    activeOnlineReader,
-    selectedSeriesId,
-    selectedOnlineItem,
-    series,
-    updateSettings,
-    toast,
-  ]);
-
-  return () => {
+    return () => {
       alive = false;
       offScan();
       offLib();
