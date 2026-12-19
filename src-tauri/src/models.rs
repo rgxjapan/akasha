@@ -1,0 +1,459 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryFolder {
+    pub id: i64,
+    pub path: String,
+    pub name: String,
+    pub is_demo: bool,
+    pub added_at: i64,
+    pub last_scanned_at: Option<i64>,
+    pub series_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Series {
+    pub id: i64,
+    pub library_id: i64,
+    pub title: String,
+    pub sort_title: String,
+    pub path: String,
+    pub author: String,
+    pub artist: String,
+    pub publisher: String,
+    pub year: Option<i64>,
+    pub status: String,
+    pub synopsis: String,
+    pub genres: Vec<String>,
+    pub tags: Vec<String>,
+    pub rating: Option<f64>,
+    pub cover_path: Option<String>,
+    pub custom_cover: bool,
+    pub is_favorite: bool,
+    pub is_nsfw: bool,
+    pub nsfw_checked: bool,
+    pub metadata_fetched: bool,
+    pub chapters_checked: bool,
+    pub reading_direction: Option<String>,
+    pub reading_mode: Option<String>,
+    pub added_at: i64,
+    pub updated_at: i64,
+    pub last_read_at: Option<i64>,
+    // Computed
+    pub chapter_count: i64,
+    pub read_chapter_count: i64,
+    pub total_pages: i64,
+    pub read_pages: i64,
+    pub formats: Vec<String>,
+    pub latest_chapter_id: Option<i64>,
+    pub resume_chapter_id: Option<i64>,
+    pub resume_page: i64,
+    pub collection_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Chapter {
+    pub id: i64,
+    pub series_id: i64,
+    pub title: String,
+    pub number: Option<f64>,
+    pub volume: Option<f64>,
+    pub path: String,
+    pub sub_key: String,
+    pub page_start: Option<i64>,
+    pub page_end: Option<i64>,
+    pub format: String,
+    pub page_count: i64,
+    pub file_size: i64,
+    pub sort_order: i64,
+    pub cover_path: Option<String>,
+    pub current_page: i64,
+    pub scroll_progress: f64,
+    pub is_completed: bool,
+    pub last_read_at: Option<i64>,
+    pub added_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bookmark {
+    pub id: i64,
+    pub series_id: i64,
+    pub chapter_id: i64,
+    pub page_index: i64,
+    pub note: String,
+    pub thumbnail_path: Option<String>,
+    pub created_at: i64,
+    pub series_title: String,
+    pub chapter_title: String,
+    pub chapter_format: String,
+    pub series_cover_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Collection {
+    pub id: i64,
+    pub name: String,
+    pub description: String,
+    pub accent_color: String,
+    pub created_at: i64,
+    pub series_count: i64,
+    pub cover_paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChapterPageEntry {
+    pub index: usize,
+    pub name: String,
+    pub url: String,
+    pub is_pdf: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReaderStatePayload {
+    pub series: Series,
+    pub chapter: Chapter,
+    pub chapters: Vec<Chapter>,
+    pub pages: Vec<ChapterPageEntry>,
+    pub bookmarks: Vec<Bookmark>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub theme: String,
+    pub accent_color: String,
+    pub use_system_accent: bool,
+    pub default_reading_mode: String,
+    pub default_direction: String,
+    pub default_fit_mode: String,
+    pub double_page_offset_cover: bool,
+    pub auto_detect_wide_pages: bool,
+    pub webtoon_gap: i64,
+    pub webtoon_max_width: i64,
+    pub preload_count: i64,
+    pub auto_watch_folders: bool,
+    pub hide_hud_on_open: bool,
+    pub show_page_number_overlay: bool,
+    pub enable_click_zones: bool,
+    pub smooth_scroll_webtoon: bool,
+    pub reader_background: String,
+    pub brightness: i64,
+    pub contrast: i64,
+    pub warmth: i64,
+    pub grayscale: bool,
+    pub library_view_mode: String,
+    pub card_size: String,
+    pub show_unread_badges: bool,
+    pub show_nsfw: bool,
+    pub show_online_nsfw: bool,
+    pub online_language: String,
+    pub app_mode: String,
+    pub auto_detect_nsfw: bool,
+    pub auto_fetch_metadata: bool,
+    pub onboarding_completed: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            theme: "system".to_string(),
+            accent_color: "#3B82F6".to_string(),
+            use_system_accent: true,
+            default_reading_mode: "single".to_string(),
+            default_direction: "rtl".to_string(),
+            default_fit_mode: "contain".to_string(),
+            double_page_offset_cover: true,
+            auto_detect_wide_pages: true,
+            webtoon_gap: 6,
+            webtoon_max_width: 900,
+            preload_count: 3,
+            auto_watch_folders: true,
+            hide_hud_on_open: false,
+            show_page_number_overlay: true,
+            enable_click_zones: true,
+            smooth_scroll_webtoon: true,
+            reader_background: "black".to_string(),
+            brightness: 100,
+            contrast: 100,
+            warmth: 0,
+            grayscale: false,
+            library_view_mode: "grid".to_string(),
+            card_size: "medium".to_string(),
+            show_unread_badges: true,
+            show_nsfw: false,
+            show_online_nsfw: false,
+            online_language: "prefer_en".to_string(),
+            app_mode: "local".to_string(),
+            auto_detect_nsfw: true,
+            auto_fetch_metadata: true,
+            onboarding_completed: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    pub phase: String,
+    pub library_id: Option<i64>,
+    pub library_name: Option<String>,
+    pub current: usize,
+    pub total: usize,
+    pub item: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesMetadataUpdate {
+    pub title: Option<String>,
+    pub sort_title: Option<String>,
+    pub author: Option<String>,
+    pub artist: Option<String>,
+    pub publisher: Option<String>,
+    pub year: Option<Option<i64>>,
+    pub status: Option<String>,
+    pub synopsis: Option<String>,
+    pub genres: Option<Vec<String>>,
+    pub tags: Option<Vec<String>>,
+    pub rating: Option<Option<f64>>,
+    pub is_favorite: Option<bool>,
+    pub is_nsfw: Option<bool>,
+    pub nsfw_checked: Option<bool>,
+    pub reading_direction: Option<Option<String>>,
+    pub reading_mode: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryStats {
+    pub total_series: i64,
+    pub total_chapters: i64,
+    pub in_progress_series: i64,
+    pub completed_series: i64,
+    pub total_bookmarks: i64,
+    pub total_favorites: i64,
+    pub cache_size_bytes: u64,
+    pub db_size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemInfo {
+    pub is_dark: bool,
+    pub accent_color: String,
+    pub platform: String,
+    pub app_version: String,
+    pub demo_library_available: bool,
+    pub demo_library_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SplitInput {
+    pub sub_key: String,
+    pub title: String,
+    pub number: Option<f64>,
+    pub volume: Option<f64>,
+    pub page_start: i64,
+    pub page_end: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveProgressInput {
+    pub chapter_id: i64,
+    pub current_page: i64,
+    pub scroll_progress: Option<f64>,
+    pub is_completed: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AddBookmarkInput {
+    pub series_id: i64,
+    pub chapter_id: i64,
+    pub page_index: i64,
+    pub note: Option<String>,
+    pub thumb_data_url: Option<String>,
+}
+
+// ==================== ONLINE ====================
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineMangaItem {
+    pub key: String,
+    pub source: String,
+    pub anilist_id: Option<i64>,
+    pub mangadex_id: Option<String>,
+    pub title: String,
+    pub alt_titles: Vec<String>,
+    pub cover_url: Option<String>,
+    pub banner_url: Option<String>,
+    pub synopsis: String,
+    pub author: String,
+    pub artist: String,
+    pub year: Option<i64>,
+    pub status: String,
+    pub rating: Option<f64>,
+    pub popularity: Option<i64>,
+    pub genres: Vec<String>,
+    pub tags: Vec<String>,
+    pub is_nsfw: bool,
+    pub format_label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineChapter {
+    pub id: String,
+    pub manga_id: String,
+    pub title: String,
+    pub chapter: Option<String>,
+    pub volume: Option<String>,
+    pub language: String,
+    pub pages: i64,
+    pub scanlation_group: String,
+    pub published_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineMangaDetail {
+    pub item: OnlineMangaItem,
+    pub mangadex_id: Option<String>,
+    pub chapters: Vec<OnlineChapter>,
+    pub available_languages: Vec<String>,
+    pub recommendations: Vec<OnlineMangaItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineBrowseParams {
+    pub source: String,
+    pub sort: String,
+    pub query: Option<String>,
+    pub genre: Option<String>,
+    pub page: Option<i64>,
+    pub per_page: Option<i64>,
+    pub include_nsfw: Option<bool>,
+    pub language: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineBrowseResult {
+    pub items: Vec<OnlineMangaItem>,
+    pub page: i64,
+    pub has_next_page: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineReaderPage {
+    pub index: usize,
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineReaderPayload {
+    pub manga: OnlineMangaItem,
+    pub chapter: OnlineChapter,
+    pub chapters: Vec<OnlineChapter>,
+    pub pages: Vec<OnlineReaderPage>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineFavorite {
+    pub item_key: String,
+    pub is_nsfw: bool,
+    pub item: OnlineMangaItem,
+    pub added_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineBookmark {
+    pub id: i64,
+    pub item_key: String,
+    pub chapter_id: String,
+    pub chapter_label: String,
+    pub page_index: i64,
+    pub is_nsfw: bool,
+    pub page_url: Option<String>,
+    pub note: String,
+    pub manga: OnlineMangaItem,
+    pub chapter: OnlineChapter,
+    pub chapters: Vec<OnlineChapter>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineHistoryEntry {
+    pub item_key: String,
+    pub chapter_id: String,
+    pub chapter_label: String,
+    pub page_index: i64,
+    pub total_pages: i64,
+    pub is_nsfw: bool,
+    pub manga: OnlineMangaItem,
+    pub chapter: OnlineChapter,
+    pub chapters: Vec<OnlineChapter>,
+    pub last_read_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MetadataPreviewResult {
+    pub ok: bool,
+    pub source: Option<String>,
+    pub matched_title: Option<String>,
+    pub metadata: Option<SeriesMetadataUpdate>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FetchSeriesMetadataResult {
+    pub ok: bool,
+    pub source: Option<String>,
+    pub matched_title: Option<String>,
+    pub metadata: Option<SeriesMetadataUpdate>,
+    pub message: Option<String>,
+    pub series: Option<Series>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineBookmarkInput {
+    pub manga: OnlineMangaItem,
+    pub chapter: OnlineChapter,
+    pub chapters: Vec<OnlineChapter>,
+    pub chapter_label: String,
+    pub page_index: i64,
+    pub page_url: Option<String>,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineHistoryInput {
+    pub manga: OnlineMangaItem,
+    pub chapter: OnlineChapter,
+    pub chapters: Vec<OnlineChapter>,
+    pub chapter_label: String,
+    pub page_index: i64,
+    pub total_pages: i64,
+}

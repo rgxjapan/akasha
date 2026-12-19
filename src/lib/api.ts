@@ -2,7 +2,7 @@ import type { ChapterFormat, Series } from './types';
 
 export function coverUrl(filePath: string | null | undefined): string | null {
   if (!filePath) return null;
-  return `tanko://file/?path=${encodeURIComponent(filePath)}`;
+  return `http://tanko.localhost/cover?path=${encodeURIComponent(filePath)}`;
 }
 
 export function formatBytes(bytes: number): string {
