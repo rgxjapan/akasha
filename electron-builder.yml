@@ -1,0 +1,68 @@
+appId: com.tanko.reader
+productName: Tankō
+copyright: Copyright © 2026 rgxjapan (kawaiisenpai)
+directories:
+  output: release
+  buildResources: resources
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - resources/**/*
+  - package.json
+  - "!node_modules/7zip-bin/linux{,/**/*}"
+  - "!node_modules/7zip-bin/mac{,/**/*}"
+  - "!node_modules/7zip-bin/win/arm64{,/**/*}"
+  - "!node_modules/7zip-bin/win/ia32{,/**/*}"
+  - "!node_modules/sql.js/dist/*debug*"
+  - "!node_modules/sql.js/dist/*browser*"
+  - "!node_modules/pdfjs-dist{,/**/*}"
+  - "!node_modules/@napi-rs{,/**/*}"
+  - "!node_modules/lucide-react{,/**/*}"
+  - "!node_modules/react{,/**/*}"
+  - "!node_modules/react-dom{,/**/*}"
+  - "!node_modules/nsfwjs{,/**/*}"
+  - "!node_modules/@tensorflow{,/**/*}"
+asarUnpack:
+  - node_modules/7zip-bin/win/x64/7za.exe
+  - node_modules/sql.js/dist/sql-wasm.wasm
+  - node_modules/node-unrar-js/dist/js/unrar.wasm
+win:
+  icon: resources/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+portable:
+  artifactName: Tanko-${version}-Portable.exe
+  requestExecutionLevel: user
+nsis:
+  artifactName: Tanko-${version}-Setup.exe
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Tankō
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
+  installerHeaderIcon: resources/icon.ico
+extraResources:
+  - from: demo-library
+    to: demo-library
+    filter:
+      - "**/*"
+  - from: node_modules/pdfjs-dist/cmaps
+    to: pdfjs/cmaps
+    filter:
+      - "**/*"
+  - from: node_modules/pdfjs-dist/standard_fonts
+    to: pdfjs/standard_fonts
+    filter:
+      - "**/*"
+  - from: node_modules/pdfjs-dist/wasm
+    to: pdfjs/wasm
+    filter:
+      - "**/*"

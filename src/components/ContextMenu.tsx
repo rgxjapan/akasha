@@ -1,0 +1,158 @@
+import { useEffect } from 'react';
+import {
+  CheckCircle2,
+  FolderOpen,
+  Globe,
+  Heart,
+  Info,
+  Layers,
+  Pencil,
+  Play,
+  RotateCcw,
+  ShieldAlert,
+} from 'lucide-react';
+import { useApp } from '@/context/AppContext';
+import { isSeriesCompleted } from '@/lib/api';
+
+export function ContextMenu() {
+  const {
+    contextMenu,
+    closeContextMenu,
+    openSeries,
+    openReader,
+    toggleFavorite,
+    toggleNsfw,
+    fetchSeriesMetadata,
+    setEditingSeries,
+    setCollectionModalSeries,
+    refreshAll,
+    toast,
+  } = useApp();
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onDown = () => closeContextMenu();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeContextMenu();
+    };
+    window.addEventListener('click', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu, closeContextMenu]);
+
+  if (!contextMenu) return null;
+  const s = contextMenu.series;
+  const completed = isSeriesCompleted(s);
+
+  return (
+    <div
+      className="context-menu"
+      style={{ left: contextMenu.x, top: contextMenu.y }}
+      onClick={(e) => e.stopPropagation()}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <button
+        className="context-menu-item"
+        onClick={() => {
+          closeContextMenu();
+          if (s.resumeChapterId) openReader(s.resumeChapterId, s.resumePage);
+          else openSeries(s.id);
+        }}
+      >
+        <Play size={14} />
+        <span>{s.lastReadAt && !completed ? 'Continue reading' : 'Start reading'}</span>
+      </button>
+      <button
+        className="context-menu-item"
+        onClick={() => {
+          closeContextMenu();
+          openSeries(s.id);
+        }}
+      >
+        <Info size={14} />
+        <span>View details</span>
+      </button>
+
+      <div className="context-menu-separator" />
+
+      <button
+        className="context-menu-item"
+        onClick={() => {
+          closeContextMenu();
+          toggleFavorite(s.id);
+        }}
+      >
+        <Heart size={14} fill={s.isFavorite ? 'currentColor' : 'none'} />
+        <span>{s.isFavorite ? 'Remove from favorites' : 'Add to favorites'}</span>
+      </button>
+      <button
+        className="context-menu-item"
+        onClick={() => {
+          closeContextMenu();
+          toggleNsfw(s.id);
+        }}
+      >
+        <ShieldAlert size={14} />
+        <span>{s.isNsfw ? 'Remove NSFW mark' : 'Mark as NSFW (18+)'}</span>
+      </button>
+      <button
+        className="context-menu-item"
+        onClick={() => {
+          closeContextMenu();
+          setCollectionModalSeries(s);
+        }}
+      >
+        <Layers size={14} />
+        <span>Add to collection...</span>
+      </button>
+      <button
+        className="context-menu-item"
+        onClick={() => {
+          closeContextMenu();
+          fetchSeriesMetadata(s.id, true);
+        }}
+      >
+        <Globe size={14} />
+        <span>Fetch info & synopsis</span>
+      </button>
+      <button
+        className="context-menu-item"
+        onClick={() => {
+          closeContextMenu();
+          setEditingSeries(s);
+        }}
+      >
+        <Pencil size={14} />
+        <span>Edit metadata & cover</span>
+      </button>
+
+      <div className="context-menu-separator" />
+
+      <button
+        className="context-menu-item"
+        onClick={async () => {
+          closeContextMenu();
+          await window.tanko.markSeriesRead(s.id, !completed);
+          await refreshAll();
+          toast(completed ? 'Marked as unread' : 'Marked as completed', 'success');
+        }}
+      >
+        {completed ? <RotateCcw size={14} /> : <CheckCircle2 size={14} />}
+        <span>{completed ? 'Mark as unread' : 'Mark as completed'}</span>
+      </button>
+      <button
+        className="context-menu-item"
+        onClick={() => {
+          closeContextMenu();
+          window.tanko.revealInExplorer(s.path);
+        }}
+      >
+        <FolderOpen size={14} />
+        <span>Show in Explorer</span>
+      </button>
+    </div>
+  );
+}

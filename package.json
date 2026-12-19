@@ -1,0 +1,54 @@
+{
+  "name": "tanko",
+  "productName": "Tankō",
+  "version": "1.0.0",
+  "description": "A native Windows 11 manga & comic library and reader.",
+  "main": "dist-electron/main.js",
+  "author": "rgxjapan (kawaiisenpai) <https://github.com/rgxjapan>",
+  "homepage": "https://github.com/rgxjapan",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/rgxjapan/tanko"
+  },
+  "license": "MIT",
+  "scripts": {
+    "build:electron": "tsc -p tsconfig.node.json",
+    "build:renderer": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "build": "npm run build:electron && npm run build:renderer",
+    "dev:renderer": "vite",
+    "dev:electron": "tsc -p tsconfig.node.json && electron .",
+    "start": "npm run build && electron .",
+    "generate:icon": "node scripts/generate-icon.mjs",
+    "generate:demo": "node scripts/generate-demo.mjs",
+    "pack:dir": "npm run build && electron-builder --dir",
+    "dist:win": "npm run build && electron-builder --win",
+    "dist:win:setup": "npm run build && electron-builder --win nsis",
+    "dist:win:portable": "npm run build && electron-builder --win portable"
+  },
+  "dependencies": {
+    "@tensorflow/tfjs": "^4.22.0",
+    "7zip-bin": "^5.2.0",
+    "fast-xml-parser": "^4.5.0",
+    "lucide-react": "^0.511.0",
+    "node-stream-zip": "^1.15.0",
+    "node-unrar-js": "^2.0.2",
+    "nsfwjs": "^4.3.0",
+    "pdfjs-dist": "^5.2.133",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "sql.js": "^1.13.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.5.0",
+    "adm-zip": "^0.5.16",
+    "electron": "^36.2.0",
+    "electron-builder": "^26.0.12",
+    "pdf-lib": "^1.17.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}
