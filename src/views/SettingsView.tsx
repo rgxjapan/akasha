@@ -459,6 +459,29 @@ export function SettingsView() {
 
         <div className="settings-card">
           <div>
+            <div className="settings-card-title">Auto-Slide Interval</div>
+            <div className="settings-card-desc">
+              Time in seconds before automatically advancing pages or scrolling in the reader (toggle with P)
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <input
+              type="range"
+              min={1}
+              max={60}
+              value={settings.autoSlideIntervalSec ?? 5}
+              onChange={(e) => updateSettings({ autoSlideIntervalSec: Number(e.target.value) })}
+              style={{ width: 130, accentColor: 'var(--accent)' }}
+              aria-label="Auto-slide interval in seconds"
+            />
+            <span style={{ minWidth: 34, textAlign: 'right', fontSize: 13, fontWeight: 600 }}>
+              {settings.autoSlideIntervalSec ?? 5}s
+            </span>
+          </div>
+        </div>
+
+        <div className="settings-card">
+          <div>
             <div className="settings-card-title">Reader Background</div>
             <div className="settings-card-desc">Backdrop color behind manga pages</div>
           </div>

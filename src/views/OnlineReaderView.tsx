@@ -12,6 +12,8 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
   RotateCcw,
   Rows3,
   SlidersHorizontal,
@@ -37,6 +39,7 @@ interface OnlineReaderViewProps {
 export function OnlineReaderView({ manga, chapter, chapters, initialPage }: OnlineReaderViewProps) {
   const {
     settings,
+    updateSettings,
     closeOnlineReader,
     onlineBookmarks,
     addOnlineBookmark,
@@ -72,6 +75,16 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [autoSlide, setAutoSlide] = useState(false);
+  const [autoSlideSec, setAutoSlideSec] = useState(() =>
+    Math.max(1, Math.min(60, settings?.autoSlideIntervalSec ?? 5))
+  );
+
+  useEffect(() => {
+    if (settings?.autoSlideIntervalSec != null) {
+      setAutoSlideSec(Math.max(1, Math.min(60, settings.autoSlideIntervalSec)));
+    }
+  }, [settings?.autoSlideIntervalSec]);
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const webtoonRef = useRef<HTMLDivElement | null>(null);
@@ -193,6 +206,53 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
     }
     setPageIndex((p) => Math.min(pages.length - 1, p + step));
   }, [pages.length, pageIndex, displayedIndices.length, mode, nextChapter, toast]);
+
+  // Auto-Slide / Auto-Scroll timer
+  useEffect(() => {
+    if (!autoSlide || loading || pages.length === 0 || drawer !== 'none') return;
+    const ms = Math.max(1, autoSlideSec) * 1000;
+    const timer = window.setInterval(() => {
+      if (mode === 'webtoon') {
+        const el = webtoonRef.current;
+        if (!el) return;
+        const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+        if (atBottom) {
+          if (nextChapter) {
+            setCurrentChapter(nextChapter);
+            toast(`Opened Ch. ${nextChapter.chapter ?? ''}`, 'info');
+          } else {
+            setAutoSlide(false);
+            toast('Finished chapter!', 'success');
+          }
+        } else {
+          const stepPx = Math.max(240, Math.round(el.clientHeight * 0.75));
+          el.scrollBy({ top: stepPx, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      const step = mode === 'double' ? displayedIndices.length : 1;
+      if (pageIndex + step >= pages.length && !nextChapter) {
+        setAutoSlide(false);
+        toast('Finished chapter!', 'success');
+        return;
+      }
+      goNext();
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [
+    autoSlide,
+    autoSlideSec,
+    loading,
+    pages.length,
+    drawer,
+    mode,
+    pageIndex,
+    displayedIndices.length,
+    nextChapter,
+    goNext,
+    toast,
+  ]);
 
   const chapterLabel = currentChapter.chapter ? `Ch. ${currentChapter.chapter}` : 'One-Shot';
 
@@ -357,7 +417,13 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
         void toggleBookmark();
       } else if (key === 'c') setDrawer((d) => (d === 'chapters' ? 'none' : 'chapters'));
       else if (key === 's') setDrawer((d) => (d === 'settings' ? 'none' : 'settings'));
-      else if (e.key === '=' || e.key === '+') {
+      else if (key === 'p') {
+        setAutoSlide((v) => {
+          const next = !v;
+          toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
+          return next;
+        });
+      } else if (e.key === '=' || e.key === '+') {
         setZoom((z) => Math.min(4, +(z + 0.2).toFixed(2)));
       } else if (e.key === '-') {
         setZoom((z) => Math.max(0.5, +(z - 0.2).toFixed(2)));
@@ -368,7 +434,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawer, handleClose, direction, goPrev, goNext, mode, pages.length, prevChapter, nextChapter, toggleFullscreen, toggleBookmark, toast]);
+  }, [drawer, handleClose, direction, goPrev, goNext, mode, pages.length, prevChapter, nextChapter, toggleFullscreen, toggleBookmark, toast, autoSlideSec]);
 
   const handleSaveCbz = async () => {
     if (saving) return;
@@ -590,6 +656,22 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
           >
             <ArrowLeftRight size={13} />
             {direction.toUpperCase()}
+          </button>
+
+          <button
+            className={`reader-hud-btn ${autoSlide ? 'active' : ''}`}
+            style={{ width: 'auto', padding: '0 9px', fontSize: 11.5, fontWeight: 650, gap: 5 }}
+            onClick={() =>
+              setAutoSlide((v) => {
+                const next = !v;
+                toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
+                return next;
+              })
+            }
+            title={`Auto-slide every ${autoSlideSec}s (P)`}
+          >
+            {autoSlide ? <Pause size={13} /> : <Play size={13} />}
+            {autoSlide ? `${autoSlideSec}s` : 'Auto'}
           </button>
 
           <button
@@ -1009,6 +1091,37 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: 13 }}>Grayscale (Ink Mode)</span>
               <button className={`toggle ${grayscale ? 'on' : ''}`} onClick={() => setGrayscale((v) => !v)} />
+            </div>
+
+            <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.6)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Auto-Slide
+                </span>
+                <button
+                  className={`toggle ${autoSlide ? 'on' : ''}`}
+                  onClick={() => setAutoSlide((v) => !v)}
+                  aria-label="Toggle auto-slide"
+                />
+              </div>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                  <span>Scroll / Page Delay</span>
+                  <span>{autoSlideSec}s</span>
+                </div>
+                <input
+                  type="range"
+                  className="reader-range"
+                  min={1}
+                  max={60}
+                  value={autoSlideSec}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setAutoSlideSec(val);
+                    updateSettings({ autoSlideIntervalSec: val });
+                  }}
+                />
+              </div>
             </div>
           </div>
         </aside>

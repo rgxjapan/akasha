@@ -14,6 +14,8 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
   RotateCcw,
   Rows3,
   SlidersHorizontal,
@@ -69,6 +71,16 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   const [drawer, setDrawer] = useState<'none' | 'chapters' | 'settings'>('none');
   const [showThumbStrip, setShowThumbStrip] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [autoSlide, setAutoSlide] = useState(false);
+  const [autoSlideSec, setAutoSlideSec] = useState(() =>
+    Math.max(1, Math.min(60, settings?.autoSlideIntervalSec ?? 5))
+  );
+
+  useEffect(() => {
+    if (settings?.autoSlideIntervalSec != null) {
+      setAutoSlideSec(Math.max(1, Math.min(60, settings.autoSlideIntervalSec)));
+    }
+  }, [settings?.autoSlideIntervalSec]);
 
   // Zoom & Pan
   const [zoom, setZoom] = useState(1);
@@ -328,6 +340,53 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     setPageIndex((p) => Math.min(pages.length - 1, p + step));
   }, [pageIndex, pages.length, mode, displayedIndices.length, nextChapter, toast]);
 
+  // Auto-Slide / Auto-Scroll timer
+  useEffect(() => {
+    if (!autoSlide || loading || pages.length === 0 || drawer !== 'none') return;
+    const ms = Math.max(1, autoSlideSec) * 1000;
+    const timer = window.setInterval(() => {
+      if (mode === 'webtoon') {
+        const el = webtoonRef.current;
+        if (!el) return;
+        const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+        if (atBottom) {
+          if (nextChapter) {
+            setCurrentChapterId(nextChapter.id);
+            toast(`Opened ${nextChapter.title}`, 'info');
+          } else {
+            setAutoSlide(false);
+            toast('Finished chapter!', 'success');
+          }
+        } else {
+          const stepPx = Math.max(240, Math.round(el.clientHeight * 0.75));
+          el.scrollBy({ top: stepPx, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      const step = mode === 'double' ? displayedIndices.length : 1;
+      if (pageIndex + step >= pages.length && !nextChapter) {
+        setAutoSlide(false);
+        toast('Finished chapter!', 'success');
+        return;
+      }
+      goNext();
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [
+    autoSlide,
+    autoSlideSec,
+    loading,
+    pages.length,
+    drawer,
+    mode,
+    pageIndex,
+    displayedIndices.length,
+    nextChapter,
+    goNext,
+    toast,
+  ]);
+
   const jumpToPage = useCallback(
     (idx: number) => {
       const clamped = Math.max(0, Math.min(pages.length - 1, idx));
@@ -466,6 +525,12 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         setHudVisible(true);
       } else if (key === 's') {
         setDrawer((d) => (d === 'settings' ? 'none' : 'settings'));
+      } else if (key === 'p') {
+        setAutoSlide((v) => {
+          const next = !v;
+          toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
+          return next;
+        });
       } else if (key === 'h') {
         setHudVisible((v) => !v);
       } else if (e.key === '=' || e.key === '+') {
@@ -496,6 +561,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     handleClose,
     toast,
     setShowShortcuts,
+    autoSlideSec,
   ]);
 
   // Webtoon scroll tracker
@@ -733,6 +799,22 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           >
             <ArrowLeftRight size={13} />
             {direction.toUpperCase()}
+          </button>
+
+          <button
+            className={`reader-hud-btn ${autoSlide ? 'active' : ''}`}
+            style={{ width: 'auto', padding: '0 9px', fontSize: 11.5, fontWeight: 650, gap: 5 }}
+            onClick={() =>
+              setAutoSlide((v) => {
+                const next = !v;
+                toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
+                return next;
+              })
+            }
+            title={`Auto-slide every ${autoSlideSec}s (P)`}
+          >
+            {autoSlide ? <Pause size={13} /> : <Play size={13} />}
+            {autoSlide ? `${autoSlideSec}s` : 'Auto'}
           </button>
 
           <button
@@ -1317,6 +1399,38 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 13 }}>Grayscale (Ink Mode)</span>
                 <button className={`toggle ${grayscale ? 'on' : ''}`} onClick={() => setGrayscale((v) => !v)} />
+              </div>
+            </div>
+
+            <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.6)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Auto-Slide
+                </span>
+                <button
+                  className={`toggle ${autoSlide ? 'on' : ''}`}
+                  onClick={() => setAutoSlide((v) => !v)}
+                  aria-label="Toggle auto-slide"
+                />
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                  <span>Scroll / Page Delay</span>
+                  <span>{autoSlideSec}s</span>
+                </div>
+                <input
+                  type="range"
+                  className="reader-range"
+                  min={1}
+                  max={60}
+                  value={autoSlideSec}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setAutoSlideSec(val);
+                    updateSettings({ autoSlideIntervalSec: val });
+                  }}
+                />
               </div>
             </div>
           </div>

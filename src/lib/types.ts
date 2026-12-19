@@ -143,6 +143,7 @@ export interface AppSettings {
   showNsfw: boolean;
   showOnlineNsfw: boolean;
   panicHotkey: string;
+  autoSlideIntervalSec: number;
   onlineLanguage: 'prefer_en' | 'en' | 'all';
   appMode: 'local' | 'online';
   autoDetectNsfw: boolean;

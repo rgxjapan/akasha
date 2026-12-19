@@ -1,7 +1,8 @@
 !include "MUI2.nsh"
+Unicode True
 
 Name "Tankō"
-OutFile "..\release\Tanko-5.1.0-Setup.exe"
+OutFile "..\release\Tanko-5.2.0-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Tankō"
 InstallDirRegKey HKCU "Software\Tankō" "InstallDir"
 RequestExecutionLevel user
@@ -34,6 +35,7 @@ Section "WebView2 Runtime" SecWebView2
 SectionEnd
 
 Section "Tankō" SecMain
+  nsExec::Exec 'taskkill /F /IM tanko.exe'
   SetOutPath "$INSTDIR"
   File "..\src-tauri\target\release\tanko.exe"
   SetOutPath "$INSTDIR\demo-library"
@@ -41,7 +43,7 @@ Section "Tankō" SecMain
 
   WriteRegStr HKCU "Software\Tankō" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayName" "Tankō"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayVersion" "5.1.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayVersion" "5.2.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "Publisher" "rgxjapan (kawaiisenpai)"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayIcon" "$INSTDIR\tanko.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "UninstallString" '"$INSTDIR\Uninstall.exe"'
@@ -54,6 +56,7 @@ Section "Tankō" SecMain
 SectionEnd
 
 Section "Uninstall"
+  nsExec::Exec 'taskkill /F /IM tanko.exe'
   Delete "$DESKTOP\Tankō.lnk"
   Delete "$SMPROGRAMS\Tankō\Tankō.lnk"
   Delete "$SMPROGRAMS\Tankō\Uninstall Tankō.lnk"
