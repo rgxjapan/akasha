@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
 Name "Tankō"
-OutFile "..\release\Tanko-3.0.0-Setup.exe"
+OutFile "..\release\Tanko-4.0.0-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Tankō"
 InstallDirRegKey HKCU "Software\Tankō" "InstallDir"
 RequestExecutionLevel user
@@ -10,7 +10,7 @@ SetCompressor /SOLID lzma
 !define MUI_ICON "..\resources\icon.ico"
 !define MUI_UNICON "..\resources\icon.ico"
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_RUN "$INSTDIR\tanko.exe"
+!define MUI_FINISHPAGE_RUN "$INSTDIR\Tanko.exe"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -24,22 +24,22 @@ SetCompressor /SOLID lzma
 
 Section "Tankō" SecMain
   SetOutPath "$INSTDIR"
-  File "..\target\release\tanko.exe"
+  File /r "..\publish-win\*.*"
   SetOutPath "$INSTDIR\demo-library"
   File /r "..\demo-library\*.*"
 
   WriteRegStr HKCU "Software\Tankō" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayName" "Tankō"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayVersion" "3.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayVersion" "4.0.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "Publisher" "rgxjapan (kawaiisenpai)"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayIcon" "$INSTDIR\tanko.exe"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayIcon" "$INSTDIR\Tanko.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   CreateDirectory "$SMPROGRAMS\Tankō"
-  CreateShortcut "$SMPROGRAMS\Tankō\Tankō.lnk" "$INSTDIR\tanko.exe" "" "$INSTDIR\tanko.exe" 0
+  CreateShortcut "$SMPROGRAMS\Tankō\Tankō.lnk" "$INSTDIR\Tanko.exe" "" "$INSTDIR\Tanko.exe" 0
   CreateShortcut "$SMPROGRAMS\Tankō\Uninstall Tankō.lnk" "$INSTDIR\Uninstall.exe" "" "$INSTDIR\Uninstall.exe" 0
-  CreateShortcut "$DESKTOP\Tankō.lnk" "$INSTDIR\tanko.exe" "" "$INSTDIR\tanko.exe" 0
+  CreateShortcut "$DESKTOP\Tankō.lnk" "$INSTDIR\Tanko.exe" "" "$INSTDIR\Tanko.exe" 0
 SectionEnd
 
 Section "Uninstall"
@@ -47,10 +47,7 @@ Section "Uninstall"
   Delete "$SMPROGRAMS\Tankō\Tankō.lnk"
   Delete "$SMPROGRAMS\Tankō\Uninstall Tankō.lnk"
   RMDir "$SMPROGRAMS\Tankō"
-  Delete "$INSTDIR\tanko.exe"
-  Delete "$INSTDIR\Uninstall.exe"
-  RMDir /r "$INSTDIR\demo-library"
-  RMDir "$INSTDIR"
+  RMDir /r "$INSTDIR"
   DeleteRegKey HKCU "Software\Tankō"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō"
 SectionEnd

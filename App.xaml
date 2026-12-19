@@ -1,0 +1,26 @@
+<Application x:Class="Tanko.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ui:ThemesDictionary Theme="Dark" />
+                <ui:ControlsDictionary />
+            </ResourceDictionary.MergedDictionaries>
+
+            <!-- Tankō v1.0 Fluent Palette Brushes -->
+            <SolidColorBrush x:Key="TankoBgBrush" Color="#0D1017" />
+            <SolidColorBrush x:Key="TankoSidebarBrush" Color="#12161F" />
+            <SolidColorBrush x:Key="TankoCardBrush" Color="#181D29" />
+            <SolidColorBrush x:Key="TankoCardHoverBrush" Color="#202737" />
+            <SolidColorBrush x:Key="TankoBorderBrush" Color="#1AFFFFFF" />
+            <SolidColorBrush x:Key="TankoTextBrush" Color="#F1F5F9" />
+            <SolidColorBrush x:Key="TankoMutedBrush" Color="#94A3B8" />
+            <SolidColorBrush x:Key="TankoAccentBrush" Color="#3B82F6" />
+            <SolidColorBrush x:Key="TankoDangerBrush" Color="#F43F5E" />
+            <SolidColorBrush x:Key="TankoSuccessBrush" Color="#10B981" />
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>
