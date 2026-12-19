@@ -135,6 +135,30 @@ export function SettingsView() {
 
         <div className="settings-card">
           <div>
+            <div className="settings-card-title">NSFW Panic Button Hotkey</div>
+            <div className="settings-card-desc">
+              Instantly hides all 18+ manga (and exits any open NSFW reader) or toggles NSFW reading back on from anywhere
+            </div>
+          </div>
+          <select
+            className="select"
+            style={{ width: 200 }}
+            value={settings.panicHotkey ?? 'Backquote'}
+            onChange={(e) => updateSettings({ panicHotkey: e.target.value })}
+          >
+            <option value="Backquote">` / ~ (Backquote · Default)</option>
+            <option value="F9">F9</option>
+            <option value="F10">F10</option>
+            <option value="F12">F12</option>
+            <option value="Insert">Insert</option>
+            <option value="Pause">Pause / Break</option>
+            <option value="Backslash">\ (Backslash)</option>
+            <option value="none">Disabled</option>
+          </select>
+        </div>
+
+        <div className="settings-card">
+          <div>
             <div className="settings-card-title">Auto-Detect NSFW on Import</div>
             <div className="settings-card-desc">
               {nsfwScanStatus

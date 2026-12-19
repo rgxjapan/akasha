@@ -30,6 +30,7 @@ const GROUPS = [
       ['T', 'Toggle page thumbnail strip'],
       ['C', 'Open chapter list drawer'],
       ['S', 'Open reader display settings'],
+      ['`  (or Panic Key)', 'Panic toggle: hide/show NSFW & exit NSFW reader'],
       ['?', 'Toggle this shortcuts sheet'],
       ['Esc', 'Close drawer, modal, or reader'],
     ],

@@ -142,6 +142,7 @@ export interface AppSettings {
   showUnreadBadges: boolean;
   showNsfw: boolean;
   showOnlineNsfw: boolean;
+  panicHotkey: string;
   onlineLanguage: 'prefer_en' | 'en' | 'all';
   appMode: 'local' | 'online';
   autoDetectNsfw: boolean;
