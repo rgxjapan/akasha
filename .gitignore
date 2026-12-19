@@ -1,7 +1,5 @@
-node_modules/
-dist/
+target/
 release/
-src-tauri/target/
 *.log
 .DS_Store
 Thumbs.db

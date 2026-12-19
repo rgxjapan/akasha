@@ -4,11 +4,11 @@
 
 # Tankō v2.0
 
-**A lightweight, native Windows 11 manga & comic library and reader — rewritten in Rust + Tauri v2.**
+**A 100% native, standalone Windows 10/11 manga & comic library and reader — built purely in Rust (`eframe`/`egui`) with zero browser or WebView dependencies.**
 
-[![Release](https://img.shields.io/github/v/release/rgxjapan/tanko-v2?style=flat-square&color=3B82F6)](https://github.com/rgxjapan/tanko/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/github/v/release/rgxjapan/tanko?style=flat-square&color=3B82F6)](https://github.com/rgxjapan/tanko/releases/tag/v2.0.0)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)](https://github.com/rgxjapan/tanko/releases/tag/v2.0.0)
-[![Engine](https://img.shields.io/badge/backend-Rust%20%2B%20Tauri%20v2-F97316?style=flat-square)](src-tauri/Cargo.toml)
+[![Engine](https://img.shields.io/badge/pure%20rust-eframe%20%2B%20hayro%20%2B%20rusqlite-F97316?style=flat-square)](Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)](LICENSE)
 [![Creator](https://img.shields.io/badge/created%20by-rgxjapan%20(kawaiisenpai)-6366F1?style=flat-square)](https://github.com/rgxjapan)
 
@@ -18,17 +18,16 @@
 
 ---
 
-## What's New in v2.0 (Rust + Tauri v2)
+## Why v2.0?
 
-- **Native Rust Backend:** Powered by `rusqlite`, `zip`, `sevenz-rust`, `unrar`, `reqwest` (`rustls-tls`), `image`, `notify`, and `tokio`.
-- **Ultra-Lightweight Footprint:** `~9.0 MB` Windows installer (`Tanko-2.0.0-Setup.exe`), `~15 MB` native binary, and `~31 MB` idle RAM.
-- **Native Windows 11 Mica:** Authentic Windows 11 Mica translucency (`window-vibrancy`) with custom caption controls and adaptive Dark / Light theming.
+- **100% Standalone Native Windows App:** Compiled directly to native machine code (`tanko.exe`) using **Rust + `eframe`/`egui`**. **No Electron, no Chromium, no WebView2, no Node.js** — runs reliably out of the box on every Windows 10/11 PC.
+- **Native Rust Media & PDF Engine:** Powered by `rusqlite` (bundled SQLite WAL), `zip`, `sevenz-rust`, `unrar`, `hayro` (pure-Rust PDF rasterizer), `image`, `reqwest` (`rustls-tls`), `notify`, and `tokio`.
 
 ---
 
 ## Download & Install
 
-Grab **`Tanko-2.0.0-Setup.exe`** from **[Releases](https://github.com/rgxjapan/tanko/releases/tag/v2.0.0)** and run the installer. It includes Desktop & Start Menu shortcuts, custom install folder selection, the bundled demo library, and a clean uninstaller.
+Grab **`Tanko-2.0.0-Setup.exe`** from **[Releases](https://github.com/rgxjapan/tanko/releases/tag/v2.0.0)** and run the installer. Includes Desktop & Start Menu shortcuts, custom install folder selection, the bundled demo library, and a clean uninstaller.
 
 > **Note on Windows SmartScreen:** Unsigned builds may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway** to proceed.
 
@@ -37,56 +36,30 @@ Grab **`Tanko-2.0.0-Setup.exe`** from **[Releases](https://github.com/rgxjapan/t
 ## Features
 
 ### Local Library Mode
-- **All Major Formats:** Image folders (`JPG`, `PNG`, `WebP`, `AVIF`, `GIF`, `BMP`), **CBZ/ZIP**, **CBR/RAR**, **CB7/7Z**, and **PDF** (`pdfjs-dist`).
-- **Smart Organization:** Automatic `ComicInfo.xml` parsing, natural numeric chapter/page sorting, chapter boundary detection & splitting, and online metadata/synopsis lookup.
-- **SQLite Persistence:** Native `rusqlite` WAL database (`tanko.sqlite`) powering Home Continue Reading, Favorites, visual Bookmarks, custom Collections, and live `notify` folder watching.
-- **NSFW Controls:** Automatic content classification + one-click titlebar toggle to hide or show 18+ local titles.
+- **All Major Formats:** Image folders (`JPG`, `PNG`, `WebP`, `AVIF`, `GIF`, `BMP`), **CBZ/ZIP**, **CBR/RAR**, **CB7/7Z**, and **PDF** (`hayro`).
+- **Smart Organization:** Automatic `ComicInfo.xml` parsing, natural numeric sorting, online metadata/synopsis lookup, and live `notify` folder watching.
+- **SQLite Persistence:** Home Continue Reading, Favorites, Bookmarks, Collections, and automatic NSFW detection + hide/show toggle.
 
 ### Online Discovery Mode
-- **Dedicated Online Space:** Separate **Home**, **Browse**, **Favorites**, and **Bookmarks** tabs with independent reading history — Local and Online libraries stay completely separate.
-- **AniList + MangaDex Integration:** Discover trending, popular, and latest series, filter by genre/language, read directly in the built-in reader, or download chapters as `.cbz` into your local library.
+- **Dedicated Online Space:** Separate **Home**, **Browse**, **Favorites**, and **Bookmarks** tabs with independent reading history — Local and Online never mix.
+- **AniList + MangaDex Integration:** Discover trending, popular, and latest series, filter by genre/language, read directly in the native reader, or download chapters as `.cbz`.
 - **Safe by Default:** Independent Online 18+ filter (`showOnlineNsfw` off by default).
 
-### Distraction-Free Reader
-- **Reading Modes:** Single Page, Double-Page Spread (with cover offset & wide-scan detection), and Vertical Webtoon Strip.
-- **Direction & Fit:** Manga **RTL** / Comic **LTR**, Fit Page / Width / Height / Original Size, smooth `Ctrl+Wheel` zoom & drag panning.
-- **Image Adjustments:** Brightness, Contrast, Warm Night Tint, and Grayscale (Ink Mode).
-
----
-
-## Keyboard Shortcuts
-
-| Keys | Action |
-|---|---|
-| `← / →` or `A / D` | Previous / Next page (respects RTL/LTR) |
-| `Space / Shift+Space` | Next / Previous page |
-| `Home / End` | First / Last page |
-| `[ / ]` | Previous / Next chapter |
-| `1 / 2 / 3` | Single page / Double spread / Webtoon |
-| `R` | Toggle Manga (RTL) / Comic (LTR) |
-| `F` or `F11` | Toggle fullscreen |
-| `+ / -` or `Ctrl+Wheel` | Zoom in / out (`0` resets) |
-| `B` | Bookmark current page |
-| `C` | Toggle chapters drawer |
-| `S` | Toggle display settings drawer |
-| `H` | Toggle reader HUD |
-| `?` | Open shortcuts sheet |
-| `Esc` | Close drawer, modal, or reader |
+### Hardware-Accelerated Native Reader
+- **Reading Modes:** Single Page, Double-Page Spread, and Vertical Webtoon Strip.
+- **Controls:** Manga **RTL** / Comic **LTR**, Fit Page/Width/Height, `Ctrl+Wheel` zoom & drag pan, Brightness & Warm Tint filters, Bookmark (`B`), Fullscreen (`F`/`F11`), and full keyboard navigation.
 
 ---
 
 ## Build From Source
 
-Prerequisites: [Rust](https://rustup.rs/), Visual Studio 2022 C++ Build Tools, Node.js 20+, and NSIS.
+Prerequisites: [Rust](https://rustup.rs/) (MSVC toolchain) and Visual Studio C++ Build Tools.
 
 ```bash
 git clone https://github.com/rgxjapan/tanko.git
-cd tanko-v2
-npm install
-
-npm run typecheck
-npm run build:renderer
-cd src-tauri && cargo build --release
+cd tanko
+cargo test
+cargo build --release
 ```
 
 ---
