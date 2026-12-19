@@ -1,7 +1,7 @@
 !include "MUI2.nsh"
 
 Name "Tankō"
-OutFile "..\release\Tanko-2.0.0-Setup.exe"
+OutFile "..\release\Tanko-3.0.0-Setup.exe"
 InstallDir "$LOCALAPPDATA\Programs\Tankō"
 InstallDirRegKey HKCU "Software\Tankō" "InstallDir"
 RequestExecutionLevel user
@@ -30,7 +30,7 @@ Section "Tankō" SecMain
 
   WriteRegStr HKCU "Software\Tankō" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayName" "Tankō"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayVersion" "2.0.0"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayVersion" "3.0.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "Publisher" "rgxjapan (kawaiisenpai)"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "DisplayIcon" "$INSTDIR\tanko.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\Tankō" "UninstallString" '"$INSTDIR\Uninstall.exe"'

@@ -77,7 +77,7 @@ impl TankoApp {
         let cache = CacheManager::new(&app_data_dir);
         let rt = Arc::new(Runtime::new().expect("Failed to create Tokio runtime"));
         let http = reqwest::Client::builder()
-            .user_agent("Tanko/2.0.0 (Windows; +https://github.com/rgxjapan/tanko)")
+            .user_agent("Tanko/3.0.0 (Windows; +https://github.com/rgxjapan/tanko)")
             .timeout(Duration::from_secs(20))
             .pool_max_idle_per_host(8)
             .build()

@@ -2,23 +2,23 @@
 
 <img src="resources/icon.png" alt="Tankō Logo" width="112" height="112" />
 
-# Tankō v2.0
+# Tankō v3.0
 
 **A 100% native, standalone Windows 10/11 manga & comic library and reader — built purely in Rust (`eframe`/`egui`) with zero browser or WebView dependencies.**
 
-[![Release](https://img.shields.io/github/v/release/rgxjapan/tanko?style=flat-square&color=3B82F6)](https://github.com/rgxjapan/tanko/releases/tag/v2.0.0)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)](https://github.com/rgxjapan/tanko/releases/tag/v2.0.0)
+[![Release](https://img.shields.io/github/v/release/rgxjapan/tanko?style=flat-square&color=3B82F6)](https://github.com/rgxjapan/tanko/releases/tag/v3.0.0)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)](https://github.com/rgxjapan/tanko/releases/tag/v3.0.0)
 [![Engine](https://img.shields.io/badge/pure%20rust-eframe%20%2B%20hayro%20%2B%20rusqlite-F97316?style=flat-square)](Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)](LICENSE)
 [![Creator](https://img.shields.io/badge/created%20by-rgxjapan%20(kawaiisenpai)-6366F1?style=flat-square)](https://github.com/rgxjapan)
 
-[Download Windows Setup (`Tanko-2.0.0-Setup.exe`)](https://github.com/rgxjapan/tanko/releases/tag/v2.0.0) · [Report an Issue](https://github.com/rgxjapan/tanko/issues)
+[Download Windows Setup (`Tanko-3.0.0-Setup.exe`)](https://github.com/rgxjapan/tanko/releases/tag/v3.0.0) · [Report an Issue](https://github.com/rgxjapan/tanko/issues)
 
 </div>
 
 ---
 
-## Why v2.0?
+## Why v3.0?
 
 - **100% Standalone Native Windows App:** Compiled directly to native machine code (`tanko.exe`) using **Rust + `eframe`/`egui`**. **No Electron, no Chromium, no WebView2, no Node.js** — runs reliably out of the box on every Windows 10/11 PC.
 - **Native Rust Media & PDF Engine:** Powered by `rusqlite` (bundled SQLite WAL), `zip`, `sevenz-rust`, `unrar`, `hayro` (pure-Rust PDF rasterizer), `image`, `reqwest` (`rustls-tls`), `notify`, and `tokio`.
@@ -27,7 +27,7 @@
 
 ## Download & Install
 
-Grab **`Tanko-2.0.0-Setup.exe`** from **[Releases](https://github.com/rgxjapan/tanko/releases/tag/v2.0.0)** and run the installer. Includes Desktop & Start Menu shortcuts, custom install folder selection, the bundled demo library, and a clean uninstaller.
+Grab **`Tanko-3.0.0-Setup.exe`** from **[Releases](https://github.com/rgxjapan/tanko/releases/tag/v3.0.0)** and run the installer. Includes Desktop & Start Menu shortcuts, custom install folder selection, the bundled demo library, and a clean uninstaller.
 
 > **Note on Windows SmartScreen:** Unsigned builds may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway** to proceed.
 

@@ -756,7 +756,7 @@ pub fn render_settings(state: &mut TankoState, ui: &mut egui::Ui, pal: &Palette)
             }
             ui.add_space(10.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new("Tankō v2.0.0 (Native Rust)").size(16.0).strong().color(pal.text));
+                ui.label(RichText::new("Tankō v3.0.0 (Native Rust)").size(16.0).strong().color(pal.text));
                 ui.label(
                     RichText::new("100% Native Windows Manga & Comic Reader · Zero Browser/WebView · IMG, CBZ, CBR, CB7 & PDF + AniList/MangaDex")
                         .size(12.0)

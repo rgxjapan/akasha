@@ -1,6 +1,6 @@
 [package]
 name = "tanko"
-version = "2.0.0"
+version = "3.0.0"
 description = "Tankō — Native Windows 11 manga & comic library and reader"
 authors = ["rgxjapan (kawaiisenpai) <https://github.com/rgxjapan>"]
 license = "MIT"
