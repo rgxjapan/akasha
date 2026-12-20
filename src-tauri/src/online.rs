@@ -1,8 +1,8 @@
 //! Online discovery (AniList) and reading (MangaDex). A faithful port of v1 electron/online.ts.
 
 use crate::models::{
-    OnlineBrowseParams, OnlineBrowseResult, OnlineChapter, OnlineMangaDetail, OnlineMangaItem, OnlineReaderPage,
-    OnlineReaderPayload,
+    OnlineBrowseParams, OnlineBrowseResult, OnlineChapter, OnlineMangaDetail, OnlineMangaItem, OnlineMangaRelation,
+    OnlineReaderPage, OnlineReaderPayload,
 };
 use crate::util::{
     akasha_url, anilist_rating, get_json, get_text, leading_float, object_strings, post_json, strip_html,
@@ -274,7 +274,34 @@ async fn browse_anilist(http: &Client, params: &OnlineBrowseParams) -> OnlineBro
     }
 }
 
-async fn fetch_anilist_detail(http: &Client, anilist_id: i64, include_nsfw: bool) -> Option<(OnlineMangaItem, Vec<OnlineMangaItem>)> {
+fn map_anilist_relations(media: &Value, include_nsfw: bool) -> Vec<OnlineMangaRelation> {
+    let mut out = Vec::new();
+    for edge in media.pointer("/relations/edges").and_then(Value::as_array).into_iter().flatten() {
+        let rel_type = edge.get("relationType").and_then(Value::as_str).unwrap_or("");
+        let label = match rel_type {
+            "PREQUEL" => "Prequel",
+            "SEQUEL" => "Sequel",
+            _ => continue,
+        };
+        let Some(node) = edge.get("node").filter(|n| !n.is_null()) else { continue };
+        if node.get("type").and_then(Value::as_str) != Some("MANGA") {
+            continue;
+        }
+        if !include_nsfw && node.get("isAdult").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        if let Some(item) = map_anilist_item(node) {
+            out.push(OnlineMangaRelation { relation_label: label.to_string(), item });
+        }
+    }
+    out
+}
+
+async fn fetch_anilist_detail(
+    http: &Client,
+    anilist_id: i64,
+    include_nsfw: bool,
+) -> Option<(OnlineMangaItem, Vec<OnlineMangaItem>, Vec<OnlineMangaRelation>)> {
     let query = r#"query ($id: Int) {
     Media(id: $id, type: MANGA) {
       id
@@ -293,6 +320,25 @@ async fn fetch_anilist_detail(http: &Client, anilist_id: i64, include_nsfw: bool
       genres
       tags { name }
       staff(perPage: 8) { edges { role node { name { full } } } }
+      relations {
+        edges {
+          relationType
+          node {
+            id
+            type
+            title { romaji english native }
+            coverImage { large }
+            averageScore
+            popularity
+            status
+            countryOfOrigin
+            format
+            isAdult
+            startDate { year }
+            genres
+          }
+        }
+      }
       recommendations(page: 1, perPage: 10, sort: [RATING_DESC]) {
         nodes {
           mediaRecommendation {
@@ -323,7 +369,157 @@ async fn fetch_anilist_detail(http: &Client, anilist_id: i64, include_nsfw: bool
         .filter(|r| include_nsfw || !r.get("isAdult").and_then(Value::as_bool).unwrap_or(false))
         .filter_map(map_anilist_item)
         .collect();
-    Some((map_anilist_item(media)?, recommendations))
+    let relations = map_anilist_relations(media, include_nsfw);
+    Some((map_anilist_item(media)?, recommendations, relations))
+}
+
+async fn fetch_anilist_relations_by_title(
+    http: &Client,
+    anilist_id: Option<i64>,
+    title: &str,
+    include_nsfw: bool,
+) -> Vec<OnlineMangaRelation> {
+    if let Some(id) = anilist_id {
+        if let Some((_, _, rels)) = fetch_anilist_detail(http, id, include_nsfw).await {
+            return rels;
+        }
+    }
+    let trimmed = title.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let query = r#"query ($search: String) {
+    Media(search: $search, type: MANGA) {
+      id
+      title { romaji english native }
+      relations {
+        edges {
+          relationType
+          node {
+            id
+            type
+            title { romaji english native }
+            coverImage { large }
+            averageScore
+            popularity
+            status
+            countryOfOrigin
+            format
+            isAdult
+            startDate { year }
+            genres
+          }
+        }
+      }
+    }
+  }"#;
+    let Some(resp) =
+        post_json(http, ANILIST_API, &json!({ "query": query, "variables": { "search": trimmed } }), TIMEOUT_MS, RETRIES).await
+    else {
+        return Vec::new();
+    };
+    let Some(media) = resp.pointer("/data/Media").filter(|m| !m.is_null()) else {
+        return Vec::new();
+    };
+    let matched_title = str_at(media, "/title/english")
+        .or_else(|| str_at(media, "/title/romaji"))
+        .unwrap_or("");
+    if title_similarity(trimmed, matched_title) < 0.6 {
+        return Vec::new();
+    }
+    map_anilist_relations(media, include_nsfw)
+}
+
+async fn fetch_similar_by_genre(http: &Client, item: &OnlineMangaItem, include_nsfw: bool) -> Vec<OnlineMangaItem> {
+    let Some(genre) = item.genres.first().or_else(|| item.tags.first()).cloned() else {
+        return Vec::new();
+    };
+    let res = browse_online(
+        http,
+        &OnlineBrowseParams {
+            source: item.source.clone(),
+            sort: "popular".into(),
+            query: None,
+            genre: Some(genre),
+            page: Some(1),
+            per_page: Some(12),
+            include_nsfw: Some(include_nsfw),
+            language: Some("prefer_en".into()),
+        },
+    )
+    .await;
+    res.items.into_iter().filter(|it| it.key != item.key).take(10).collect()
+}
+
+async fn fetch_same_creator(http: &Client, item: &OnlineMangaItem, include_nsfw: bool) -> Vec<OnlineMangaItem> {
+    let raw_creator = if !item.author.trim().is_empty() {
+        item.author.as_str()
+    } else {
+        item.artist.as_str()
+    };
+    let creator = raw_creator.split(',').next().map(str::trim).unwrap_or("");
+    if creator.is_empty() {
+        return Vec::new();
+    }
+
+    if item.source == "nhentai" {
+        if !include_nsfw {
+            return Vec::new();
+        }
+        let res = browse_nhentai(
+            http,
+            &OnlineBrowseParams {
+                source: "nhentai".into(),
+                sort: "popular".into(),
+                query: Some(format!("artist:\"{}\"", creator.to_lowercase())),
+                genre: None,
+                page: Some(1),
+                per_page: Some(12),
+                include_nsfw: Some(true),
+                language: None,
+            },
+        )
+        .await;
+        return res.items.into_iter().filter(|it| it.key != item.key).take(10).collect();
+    }
+
+    let query = r#"query ($search: String) {
+    Staff(search: $search) {
+      staffMedia(type: MANGA, sort: [POPULARITY_DESC], perPage: 12) {
+        nodes {
+          id
+          title { romaji english native }
+          coverImage { large }
+          averageScore
+          popularity
+          status
+          countryOfOrigin
+          format
+          isAdult
+          startDate { year }
+          genres
+        }
+      }
+    }
+  }"#;
+    let Some(resp) =
+        post_json(http, ANILIST_API, &json!({ "query": query, "variables": { "search": creator } }), TIMEOUT_MS, RETRIES).await
+    else {
+        return Vec::new();
+    };
+    resp.pointer("/data/Staff/staffMedia/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|m| include_nsfw || !m.get("isAdult").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(map_anilist_item)
+        .filter(|m| {
+            m.key != item.key
+                && m.anilist_id != item.anilist_id
+                && title_similarity(&m.title, &item.title) < 0.92
+        })
+        .take(10)
+        .collect()
 }
 
 // ==================== MANGADEX (primary reading source) ====================
@@ -1389,14 +1585,16 @@ pub async fn browse_online(http: &Client, params: &OnlineBrowseParams) -> Online
 pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, include_nsfw: bool) -> OnlineMangaDetail {
     let mut resolved = item.clone();
     let mut recommendations: Vec<OnlineMangaItem> = Vec::new();
+    let mut relations: Vec<OnlineMangaRelation> = Vec::new();
     let mut mangadex_id: Option<String> = item.mangadex_id.clone().filter(|s| !s.is_empty());
 
-    match item.source.as_str() {
+    let (chapters, available_languages, source_url) = match item.source.as_str() {
         "anilist" => {
             if let Some(anilist_id) = item.anilist_id {
-                if let Some((detail, recs)) = fetch_anilist_detail(http, anilist_id, include_nsfw).await {
+                if let Some((detail, recs, rels)) = fetch_anilist_detail(http, anilist_id, include_nsfw).await {
                     resolved = detail;
                     recommendations = recs;
+                    relations = rels;
                 }
             }
             if mangadex_id.is_none() {
@@ -1415,7 +1613,7 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
                 }
             }
             let source_url = resolved.anilist_id.map(|id| format!("https://anilist.co/manga/{id}"));
-            OnlineMangaDetail { item: resolved, mangadex_id, source_url, chapters, available_languages, recommendations }
+            (chapters, available_languages, source_url)
         }
         "comick" => {
             let slug = item
@@ -1448,7 +1646,7 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
                 }
             }
             let source_url = if !slug.is_empty() { Some(format!("https://comick.dev/comic/{slug}")) } else { None };
-            OnlineMangaDetail { item: resolved, mangadex_id, source_url, chapters, available_languages, recommendations }
+            (chapters, available_languages, source_url)
         }
         "weebcentral" => {
             let wc_id = item
@@ -1462,7 +1660,7 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
                 resolved = detail;
             }
             let source_url = if !wc_id.is_empty() { Some(format!("{WEEBCENTRAL_BASE}/series/{wc_id}")) } else { None };
-            OnlineMangaDetail { item: resolved, mangadex_id: None, source_url, chapters, available_languages, recommendations }
+            (chapters, available_languages, source_url)
         }
         "nhentai" => {
             let nh_id = item
@@ -1475,7 +1673,7 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
                 resolved = detail;
             }
             let source_url = if !nh_id.is_empty() { Some(format!("https://nhentai.net/g/{nh_id}/")) } else { None };
-            OnlineMangaDetail { item: resolved, mangadex_id: None, source_url, chapters, available_languages, recommendations }
+            (chapters, available_languages, source_url)
         }
         _ => {
             if let Some(id) = mangadex_id.clone() {
@@ -1494,8 +1692,45 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
                 None => (Vec::new(), Vec::new()),
             };
             let source_url = mangadex_id.as_ref().map(|id| format!("https://mangadex.org/title/{id}"));
-            OnlineMangaDetail { item: resolved, mangadex_id, source_url, chapters, available_languages, recommendations }
+            (chapters, available_languages, source_url)
         }
+    };
+
+    let need_rels = relations.is_empty() && resolved.source != "nhentai";
+    let need_similar = recommendations.is_empty();
+    let (extra_rels, extra_similar, same_creator) = tokio::join!(
+        async {
+            if need_rels {
+                fetch_anilist_relations_by_title(http, resolved.anilist_id, &resolved.title, include_nsfw).await
+            } else {
+                Vec::new()
+            }
+        },
+        async {
+            if need_similar {
+                fetch_similar_by_genre(http, &resolved, include_nsfw).await
+            } else {
+                Vec::new()
+            }
+        },
+        fetch_same_creator(http, &resolved, include_nsfw),
+    );
+    if relations.is_empty() {
+        relations = extra_rels;
+    }
+    if recommendations.is_empty() {
+        recommendations = extra_similar;
+    }
+
+    OnlineMangaDetail {
+        item: resolved,
+        mangadex_id,
+        source_url,
+        chapters,
+        available_languages,
+        recommendations,
+        relations,
+        same_creator,
     }
 }
 

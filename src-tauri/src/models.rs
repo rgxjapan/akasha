@@ -367,6 +367,13 @@ pub struct OnlineChapter {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OnlineMangaRelation {
+    pub relation_label: String,
+    pub item: OnlineMangaItem,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct OnlineMangaDetail {
     pub item: OnlineMangaItem,
     pub mangadex_id: Option<String>,
@@ -375,6 +382,10 @@ pub struct OnlineMangaDetail {
     pub chapters: Vec<OnlineChapter>,
     pub available_languages: Vec<String>,
     pub recommendations: Vec<OnlineMangaItem>,
+    #[serde(default)]
+    pub relations: Vec<OnlineMangaRelation>,
+    #[serde(default)]
+    pub same_creator: Vec<OnlineMangaItem>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

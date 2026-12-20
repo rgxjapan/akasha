@@ -229,6 +229,11 @@ export interface OnlineChapter {
   publishedAt: string | null;
 }
 
+export interface OnlineMangaRelation {
+  relationLabel: 'Prequel' | 'Sequel' | string;
+  item: OnlineMangaItem;
+}
+
 export interface OnlineMangaDetail {
   item: OnlineMangaItem;
   mangadexId: string | null;
@@ -236,6 +241,8 @@ export interface OnlineMangaDetail {
   chapters: OnlineChapter[];
   availableLanguages: string[];
   recommendations: OnlineMangaItem[];
+  relations?: OnlineMangaRelation[];
+  sameCreator?: OnlineMangaItem[];
 }
 
 export interface OnlineBrowseParams {

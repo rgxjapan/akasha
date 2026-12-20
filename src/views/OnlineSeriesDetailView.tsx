@@ -412,11 +412,54 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
         </div>
       )}
 
-      {/* AniList Recommendations */}
+      {/* Prequel & Sequel */}
+      {detail?.relations && detail.relations.length > 0 && (
+        <section style={{ marginTop: 32 }}>
+          <div className="section-header">
+            <h2 className="section-title">Prequel &amp; Sequel</h2>
+          </div>
+          <div className="series-grid size-compact">
+            {detail.relations.map((rel) => (
+              <div
+                key={`${rel.relationLabel}-${rel.item.key}`}
+                className="series-card"
+                onClick={() => openOnlineSeries(rel.item)}
+              >
+                <div className="series-poster-wrap">
+                  {rel.item.coverUrl ? (
+                    <img
+                      className="series-poster-img"
+                      src={rel.item.coverUrl}
+                      alt={rel.item.title}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <div
+                      className="series-poster-fallback"
+                      style={{ background: titleGradient(rel.item.title) }}
+                    >
+                      <span>{rel.item.title}</span>
+                    </div>
+                  )}
+                  <div className="series-badges-top">
+                    <span className="badge badge-accent">{rel.relationLabel}</span>
+                  </div>
+                </div>
+                <div className="series-card-title" title={rel.item.title}>
+                  {rel.item.title}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Read Similar to This */}
       {detail?.recommendations && detail.recommendations.length > 0 && (
         <section style={{ marginTop: 32 }}>
           <div className="section-header">
-            <h2 className="section-title">Recommended from AniList</h2>
+            <h2 className="section-title">Read Similar to This</h2>
           </div>
           <div className="series-grid size-compact">
             {detail.recommendations.map((rec) => (
@@ -445,6 +488,46 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
                 </div>
                 <div className="series-card-title" title={rec.title}>
                   {rec.title}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* From the Same Creator */}
+      {detail?.sameCreator && detail.sameCreator.length > 0 && (
+        <section style={{ marginTop: 32 }}>
+          <div className="section-header">
+            <h2 className="section-title">From the Same Creator</h2>
+          </div>
+          <div className="series-grid size-compact">
+            {detail.sameCreator.map((work) => (
+              <div
+                key={work.key}
+                className="series-card"
+                onClick={() => openOnlineSeries(work)}
+              >
+                <div className="series-poster-wrap">
+                  {work.coverUrl ? (
+                    <img
+                      className="series-poster-img"
+                      src={work.coverUrl}
+                      alt={work.title}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <div
+                      className="series-poster-fallback"
+                      style={{ background: titleGradient(work.title) }}
+                    >
+                      <span>{work.title}</span>
+                    </div>
+                  )}
+                </div>
+                <div className="series-card-title" title={work.title}>
+                  {work.title}
                 </div>
               </div>
             ))}
