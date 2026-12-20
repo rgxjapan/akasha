@@ -24,7 +24,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import { formatLabel } from '@/lib/api';
+import { animateAutoSlide } from '@/lib/slideAnimation';
+import { formatLabel, akashaUrl } from '@/lib/api';
 import { loadPdfDocument, renderPdfPageToDataUrl } from '@/lib/pdf';
 import type {
   Bookmark as BookmarkType,
@@ -96,6 +97,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   const [pdfUrls, setPdfUrls] = useState<Record<number, string>>({});
 
   const webtoonRef = useRef<HTMLDivElement | null>(null);
+  const spreadRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const saveTimerRef = useRef<NodeJS.Timeout | null>(null);
   const didInitialScrollRef = useRef(false);
@@ -124,7 +126,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
 
     (async () => {
       try {
-        const payload = await window.tanko.openChapterReader(currentChapterId);
+        const payload = await window.akasha.openChapterReader(currentChapterId);
         if (!alive) return;
         if (!payload) {
           setError('Chapter not found or could not be opened.');
@@ -153,13 +155,13 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           const end = isSplit ? Math.min(pdfDoc.numPages, payload.chapter.pageEnd!) : pdfDoc.numPages;
           const total = Math.max(0, end - start);
           if (!isSplit && total !== payload.chapter.pageCount) {
-            await window.tanko.updateChapterPageCount(payload.chapter.id, total);
+            await window.akasha.updateChapterPageCount(payload.chapter.id, total);
             setChapter((prev) => (prev ? { ...prev, pageCount: total } : prev));
           }
           finalPages = Array.from({ length: total }, (_, idx) => ({
             index: idx,
             name: `Page ${idx + 1}`,
-            url: `tanko://pdf/${payload.chapter.id}#page=${start + idx + 1}`,
+            url: akashaUrl(`pdf/${payload.chapter.id}#page=${start + idx + 1}`),
             isPdf: true,
           }));
         }
@@ -187,8 +189,8 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   }, [currentChapterId]);
 
   useEffect(() => {
-    window.tanko.isFullscreen().then(setIsFullscreen).catch(() => {});
-    const off = window.tanko.onFullscreenChanged((fs) => setIsFullscreen(fs));
+    window.akasha.isFullscreen().then(setIsFullscreen).catch(() => {});
+    const off = window.akasha.onFullscreenChanged((fs) => setIsFullscreen(fs));
     return off;
   }, []);
 
@@ -251,7 +253,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
       if (!chapter || pages.length === 0) return;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => {
-        window.tanko
+        window.akasha
           .saveReadingProgress({
             chapterId: chapter.id,
             currentPage: pg,
@@ -370,6 +372,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         toast('Finished chapter!', 'success');
         return;
       }
+      animateAutoSlide(spreadRef.current, direction);
       goNext();
     }, ms);
     return () => window.clearInterval(timer);
@@ -385,6 +388,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     nextChapter,
     goNext,
     toast,
+    direction,
   ]);
 
   const jumpToPage = useCallback(
@@ -425,11 +429,11 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         (b) => b.chapterId === chapter.id && b.pageIndex === pageIndex
       );
       if (existing) {
-        await window.tanko.removeBookmark(existing.id);
+        await window.akasha.removeBookmark(existing.id);
         setBookmarks((prev) => prev.filter((b) => b.id !== existing.id));
         toast('Bookmark removed', 'info');
       } else {
-        const bm = await window.tanko.addBookmark({
+        const bm = await window.akasha.addBookmark({
           seriesId: series.id,
           chapterId: chapter.id,
           pageIndex,
@@ -444,13 +448,13 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   }, [series, chapter, bookmarks, pageIndex, pdfUrls, toast]);
 
   const toggleFullscreen = useCallback(async () => {
-    const next = await window.tanko.toggleFullscreen();
+    const next = await window.akasha.toggleFullscreen();
     setIsFullscreen(next);
   }, []);
 
   const handleClose = useCallback(async () => {
     if (chapter && pages.length > 0) {
-      await window.tanko
+      await window.akasha
         .saveReadingProgress({
           chapterId: chapter.id,
           currentPage: pageIndex,
@@ -460,7 +464,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         .catch(() => {});
     }
     if (isFullscreen) {
-      await window.tanko.toggleFullscreen().catch(() => {});
+      await window.akasha.toggleFullscreen().catch(() => {});
     }
     closeReader();
   }, [chapter, pages.length, pageIndex, isFullscreen, closeReader]);
@@ -981,6 +985,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           }}
         >
           <div
+            ref={spreadRef}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -1264,7 +1269,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
               <button
                 className="btn btn-subtle"
                 style={{ marginTop: 10, color: 'rgba(255,255,255,0.75)' }}
-                onClick={() => window.tanko.revealInExplorer(chapter.path)}
+                onClick={() => window.akasha.revealInExplorer(chapter.path)}
               >
                 <ExternalLink size={14} /> Open file in Explorer
               </button>

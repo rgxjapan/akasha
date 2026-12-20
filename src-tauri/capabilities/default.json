@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capabilities for Tankō main window",
+  "description": "Default capabilities for Akasha main window",
   "windows": ["main"],
   "permissions": [
     "core:default",

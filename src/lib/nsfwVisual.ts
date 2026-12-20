@@ -1,4 +1,5 @@
 import type { NSFWJS, PredictionType } from 'nsfwjs/core';
+import { akashaUrl } from '@/lib/api';
 import { renderPdfPageToDataUrl, releaseCachedPdfDocument } from '@/lib/pdf';
 import type { Chapter } from '@/lib/types';
 
@@ -147,7 +148,7 @@ export async function analyzeSeriesContentForNsfw(
           const rendered = await renderPdfPageToDataUrl(chapter.id, absPage, 256, 0.72, 1);
           imageUrl = rendered.dataUrl;
         } else {
-          imageUrl = `tanko://page/${chapter.id}/${pageIndex}`;
+          imageUrl = akashaUrl(`page/${chapter.id}/${pageIndex}`);
         }
 
         canvas = await drawUrlToCanvas224(imageUrl);

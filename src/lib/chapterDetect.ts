@@ -1,3 +1,4 @@
+import { akashaUrl } from '@/lib/api';
 import { renderPdfPageToDataUrl, releaseCachedPdfDocument } from '@/lib/pdf';
 import type { Chapter } from '@/lib/types';
 
@@ -216,7 +217,7 @@ export async function detectVisualChaptersForChapter(
   const pageOffset = chapter.pageStart ?? 0;
 
   // 1. Check compound gallery codes first (e.g., "625378 & 645646.pdf") for exact titles + page ratios
-  const compoundParts = await window.tanko
+  const compoundParts = await window.akasha
     .getCompoundGalleryParts(chapter.path)
     .catch(() => null);
 
@@ -240,7 +241,7 @@ export async function detectVisualChaptersForChapter(
               const r = await renderPdfPageToDataUrl(chapter.id, pageOffset + i, 220, 0.65, 1);
               url = r.dataUrl;
             } else {
-              url = `tanko://page/${chapter.id}/${i}`;
+              url = akashaUrl(`page/${chapter.id}/${i}`);
             }
             const img = await loadImage(url);
             stats.push(analyzeCanvasImage(img, canvas, ctx, i));

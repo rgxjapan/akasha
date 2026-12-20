@@ -304,7 +304,7 @@ export interface SystemInfo {
   demoLibraryPath: string | null;
 }
 
-export interface TankoApi {
+export interface AkashaApi {
   getSystemInfo: () => Promise<SystemInfo>;
   setTitleBarTheme: (isDark: boolean) => Promise<void>;
   toggleFullscreen: () => Promise<boolean>;
@@ -500,6 +500,6 @@ export type OnlineNavRoute =
 
 declare global {
   interface Window {
-    tanko: TankoApi;
+    akasha: AkashaApi;
   }
 }

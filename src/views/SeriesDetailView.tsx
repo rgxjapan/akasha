@@ -53,7 +53,7 @@ export function SeriesDetailView({ seriesId }: { seriesId: number }) {
   const [detectingCh, setDetectingCh] = useState<{ cur: number; tot: number } | null>(null);
 
   const loadChapters = useCallback(async () => {
-    const chs = await window.tanko.getChaptersBySeries(seriesId);
+    const chs = await window.akasha.getChaptersBySeries(seriesId);
     setChapters(chs);
   }, [seriesId]);
 
@@ -258,7 +258,7 @@ export function SeriesDetailView({ seriesId }: { seriesId: number }) {
             <button
               className="btn btn-subtle"
               onClick={async () => {
-                await window.tanko.markSeriesRead(item.id, !completed);
+                await window.akasha.markSeriesRead(item.id, !completed);
                 await refreshAll();
                 await loadChapters();
                 toast(completed ? 'Reset progress' : 'Marked series completed', 'success');
@@ -270,7 +270,7 @@ export function SeriesDetailView({ seriesId }: { seriesId: number }) {
             <button
               className="icon-btn"
               title="Show in File Explorer"
-              onClick={() => window.tanko.revealInExplorer(item.path)}
+              onClick={() => window.akasha.revealInExplorer(item.path)}
             >
               <FolderOpen size={16} />
             </button>
@@ -404,7 +404,7 @@ export function SeriesDetailView({ seriesId }: { seriesId: number }) {
                 title={ch.isCompleted ? 'Mark unread' : 'Mark completed'}
                 onClick={async (e) => {
                   e.stopPropagation();
-                  await window.tanko.markChapterRead(ch.id, !ch.isCompleted);
+                  await window.akasha.markChapterRead(ch.id, !ch.isCompleted);
                   await refreshAll();
                   await loadChapters();
                 }}
@@ -416,7 +416,7 @@ export function SeriesDetailView({ seriesId }: { seriesId: number }) {
                 title="Show in Explorer"
                 onClick={(e) => {
                   e.stopPropagation();
-                  window.tanko.revealInExplorer(ch.path);
+                  window.akasha.revealInExplorer(ch.path);
                 }}
               >
                 <FolderOpen size={14} />

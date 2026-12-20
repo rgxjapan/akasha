@@ -22,6 +22,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { animateAutoSlide } from '@/lib/slideAnimation';
 import type {
   OnlineChapter,
   OnlineMangaItem,
@@ -88,6 +89,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
 
   const rootRef = useRef<HTMLDivElement | null>(null);
   const webtoonRef = useRef<HTMLDivElement | null>(null);
+  const spreadRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Map<number, HTMLImageElement>>(new Map());
   const didInitialScrollRef = useRef(false);
   const draggingRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
@@ -101,8 +103,8 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
   }, [chapter, initialPage]);
 
   useEffect(() => {
-    window.tanko.isFullscreen().then(setIsFullscreen).catch(() => {});
-    return window.tanko.onFullscreenChanged((fs) => setIsFullscreen(fs));
+    window.akasha.isFullscreen().then(setIsFullscreen).catch(() => {});
+    return window.akasha.onFullscreenChanged((fs) => setIsFullscreen(fs));
   }, []);
 
   useEffect(() => {
@@ -116,7 +118,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
     setPan({ x: 0, y: 0 });
     if (webtoonRef.current) webtoonRef.current.scrollTop = 0;
 
-    window.tanko
+    window.akasha
       .openOnlineChapter(manga, currentChapter, chapters)
       .then((res) => {
         if (!alive) return;
@@ -237,6 +239,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
         toast('Finished chapter!', 'success');
         return;
       }
+      animateAutoSlide(spreadRef.current, direction);
       goNext();
     }, ms);
     return () => window.clearInterval(timer);
@@ -252,6 +255,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
     nextChapter,
     goNext,
     toast,
+    direction,
   ]);
 
   const chapterLabel = currentChapter.chapter ? `Ch. ${currentChapter.chapter}` : 'One-Shot';
@@ -324,7 +328,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
       }).catch(() => {});
     }
     if (isFullscreen) {
-      await window.tanko.toggleFullscreen().catch(() => {});
+      await window.akasha.toggleFullscreen().catch(() => {});
     }
     closeOnlineReader();
   }, [
@@ -340,7 +344,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
   ]);
 
   const toggleFullscreen = useCallback(async () => {
-    const next = await window.tanko.toggleFullscreen();
+    const next = await window.akasha.toggleFullscreen();
     setIsFullscreen(next);
   }, []);
 
@@ -441,7 +445,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
     setSaving(true);
     toast(`Downloading Ch. ${currentChapter.chapter ?? ''}...`, 'info');
     try {
-      const res = await window.tanko.downloadOnlineChapter(manga, currentChapter);
+      const res = await window.akasha.downloadOnlineChapter(manga, currentChapter);
       void refreshAll;
       toast(`Saved (${res.pageCount}p) to Local Downloads`, 'success');
     } catch (err) {
@@ -818,6 +822,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
           style={{ cursor: zoom > 1.05 ? (isDragging ? 'grabbing' : 'grab') : 'default' }}
         >
           <div
+            ref={spreadRef}
             style={{
               display: 'flex',
               alignItems: 'center',

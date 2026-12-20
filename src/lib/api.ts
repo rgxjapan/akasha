@@ -1,8 +1,20 @@
 import type { ChapterFormat, Series } from './types';
 
+// WebView2 (Windows) exposes Tauri custom URI schemes as http://<scheme>.localhost/,
+// while WKWebView / WebKitGTK use <scheme>://localhost/. The Rust side routes on the path only.
+const AKASHA_ORIGIN =
+  typeof navigator !== 'undefined' && /Windows|Android/i.test(navigator.userAgent)
+    ? 'http://akasha.localhost'
+    : 'akasha://localhost';
+
+/** Build a URL for the app's internal `akasha` protocol, e.g. akashaUrl('page/12/0'). */
+export function akashaUrl(route: string): string {
+  return `${AKASHA_ORIGIN}/${route.replace(/^\/+/, '')}`;
+}
+
 export function coverUrl(filePath: string | null | undefined): string | null {
   if (!filePath) return null;
-  return `http://tanko.localhost/cover?path=${encodeURIComponent(filePath)}`;
+  return akashaUrl(`cover?path=${encodeURIComponent(filePath)}`);
 }
 
 export function formatBytes(bytes: number): string {

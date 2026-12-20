@@ -1,38 +1,84 @@
 <div align="center">
 
-<img src="resources/icon.png" alt="Tankō Logo" width="112" height="112" />
+<img src="resources/icon.png" alt="Akasha Logo" width="112" height="112" />
 
-# Tankō v5.0
+# Akasha
 
-**Literal pixel-for-pixel `v1.0` Fluent UI hosted in a lightweight native Windows host (Rust + Tauri v2 + Windows WebView2).**
+**A Windows 10/11 manga & comic library and reader — the original v1 interface on a native Rust core.**
 
-[![Release](https://img.shields.io/github/v/release/rgxjapan/tanko?style=flat-square&color=3B82F6)](https://github.com/rgxjapan/tanko/releases/tag/v5.0.0)
-[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0EA5E9?style=flat-square)](https://github.com/rgxjapan/tanko/releases/tag/v5.0.0)
-[![Host](https://img.shields.io/badge/host-Rust%20%2B%20Tauri%20v2%20(WebView2)-F97316?style=flat-square)](src-tauri/Cargo.toml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-10B981?style=flat-square)](LICENSE)
-[![Creator](https://img.shields.io/badge/created%20by-rgxjapan%20(kawaiisenpai)-6366F1?style=flat-square)](https://github.com/rgxjapan)
-
-[Download Windows Setup (`Tanko-5.0.0-Setup.exe`)](https://github.com/rgxjapan/tanko/releases/tag/v5.0.0) · [Report an Issue](https://github.com/rgxjapan/tanko/issues)
+Version 5.3 · formerly known as Tankō
 
 </div>
 
 ---
 
-## What's in v5.0
+## What this branch is
 
-- **Pixel-for-Pixel `v1.0` UI:** Preserves the exact `v1.0` React + Fluent CSS UI, animations, layouts, and reader HUD unchanged.
-- **Native Rust + Tauri v2 Host:** Uses Windows' built-in OS WebView2 (`~5.8 MB` installer, `~28 MB` RAM, zero Electron/Chromium bundle), native `rusqlite` SQLite WAL, `zip`/`sevenz-rust`/`unrar`, and `reqwest` (`rustls-tls`).
-- **Automatic WebView2 Check:** `Tanko-5.0.0-Setup.exe` automatically checks and installs Microsoft Edge WebView2 Runtime if missing.
+Version 1 (then called Tankō) was an Electron app: a React interface on top of a Node.js backend. This branch keeps that
+interface as it was and replaces everything underneath it with Rust:
 
----
+| | v1.0 (Electron) | v5.3 (this branch) |
+|---|---|---|
+| Interface | React + Fluent styling | the same React code |
+| Backend | Node.js / TypeScript | Rust |
+| Window & webview | bundled Chromium | Tauri v2 + the system WebView2 |
+| Database | sql.js (SQLite in WASM) | `rusqlite` (bundled SQLite, WAL) |
+| Archives | node-stream-zip, unrar WASM, 7za.exe | `zip`, `unrar`, `sevenz-rust` |
 
-## Download & Install
+The Rust backend is a behaviour-for-behaviour port of the v1 `electron/*.ts` sources (scanner, chapter
+detection, NSFW rules, metadata lookup, AniList / MangaDex, database schema). A database left by an
+earlier Tankō install (`tanko.sqlite`) is copied over on first launch.
 
-Grab **`Tanko-5.0.0-Setup.exe`** from **[Releases](https://github.com/rgxjapan/tanko/releases/tag/v5.0.0)** and run the installer.
+## Features
 
-> **Note on Windows SmartScreen:** Unsigned builds may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway** to proceed.
+- **Local library:** image folders, **CBZ/ZIP**, **CBR/RAR**, **CB7/7Z** and **PDF**; `ComicInfo.xml` import,
+  natural sorting, automatic chapter detection inside volume archives, live folder watching,
+  drag-and-drop import.
+- **Reader:** single page, double-page spread and vertical webtoon modes; RTL / LTR; fit modes, zoom
+  and pan; brightness, contrast, warm tint and grayscale; bookmarks with thumbnails; fullscreen.
+- **Auto-Slide / Auto-Scroll:** press `P` (or the Auto button) in either reader to advance pages or
+  scroll the webtoon strip on a timer of 1–60 seconds, continuing into the next chapter. Pages turn
+  with a sliding animation.
+- **Library tools:** continue reading, favourites, collections, metadata editor, custom covers,
+  online metadata lookup, NSFW detection with a hide / show switch.
+- **NSFW panic key:** one configurable hotkey (default `` ` ``) hides all 18+ content at once and
+  switches to your most recently read SFW title; pressing it again brings NSFW reading back.
+- **Online mode:** AniList discovery and MangaDex reading with separate favourites, bookmarks and
+  history; chapters can be saved as `.cbz` into `Downloads\Akasha Downloads`.
 
----
+## Build
+
+Prerequisites: [Node.js](https://nodejs.org/) 20+ and [Rust](https://rustup.rs/).
+
+```bash
+npm install
+npm run tauri:dev      # run the app with hot reload
+npm run tauri:build    # on Windows: builds the app and the NSIS installer
+```
+
+Cross-building the Windows installer from macOS or Linux:
+
+```bash
+brew install mingw-w64 makensis          # Debian / Ubuntu: apt install mingw-w64 nsis
+rustup target add x86_64-pc-windows-gnu
+./scripts/build-windows.sh
+```
+
+The installer is written to `src-tauri/target/<target>/release/bundle/nsis/`.
+
+Backend tests (they scan the bundled `demo-library`):
+
+```bash
+cd src-tauri && cargo test
+```
+
+## Where data lives
+
+| | Location |
+|---|---|
+| Database | `%APPDATA%\com.akasha.reader\akasha.sqlite` |
+| Cover / thumbnail cache | `%APPDATA%\com.akasha.reader\cache` |
+| Downloaded chapters | `%USERPROFILE%\Downloads\Akasha Downloads` |
 
 ## Creator & License
 

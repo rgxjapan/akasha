@@ -252,11 +252,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       for (const s of pdfSeries) {
         let chs;
         try {
-          chs = await window.tanko.getChaptersBySeries(s.id);
+          chs = await window.akasha.getChaptersBySeries(s.id);
         } catch {
           continue;
         }
-        const seriesCoverOk = s.coverPath ? await window.tanko.coverExists(s.coverPath) : false;
+        const seriesCoverOk = s.coverPath ? await window.akasha.coverExists(s.coverPath) : false;
 
         for (let i = 0; i < chs.length; i++) {
           const ch = chs[i];
@@ -264,19 +264,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const attempts = pdfAttemptsRef.current.get(ch.id) ?? 0;
           if (attempts >= 2) continue;
 
-          const chCoverOk = ch.coverPath ? await window.tanko.coverExists(ch.coverPath) : false;
+          const chCoverOk = ch.coverPath ? await window.akasha.coverExists(ch.coverPath) : false;
           const needsSeriesCover = i === 0 && !s.customCover && !seriesCoverOk;
           if (ch.pageCount > 0 && chCoverOk && !needsSeriesCover) continue;
 
           pdfAttemptsRef.current.set(ch.id, attempts + 1);
           try {
             const info = await extractPdfCoverAndCount(ch.id);
-            await window.tanko.updateChapterPageCount(ch.id, info.pageCount);
-            await window.tanko.updateChapterCoverFromDataUrl(ch.id, info.coverDataUrl);
+            await window.akasha.updateChapterPageCount(ch.id, info.pageCount);
+            await window.akasha.updateChapterCoverFromDataUrl(ch.id, info.coverDataUrl);
             let newSeriesCover: string | null = null;
             if (needsSeriesCover || (i === 0 && !s.customCover && !s.coverPath)) {
               // silent=true prevents recursive library:changed -> refreshAll storms
-              newSeriesCover = await window.tanko.setSeriesCoverFromDataUrl(
+              newSeriesCover = await window.akasha.setSeriesCoverFromDataUrl(
                 s.id,
                 info.coverDataUrl,
                 false,
@@ -288,7 +288,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               try {
                 const splits = await extractPdfChapterSplits(ch.id);
                 if (splits && splits.length >= 2) {
-                  await window.tanko.splitPdfChapters(ch.id, splits);
+                  await window.akasha.splitPdfChapters(ch.id, splits);
                 }
               } catch {
                 // ignore outline extraction failures
@@ -327,8 +327,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (changed) {
       try {
         const [freshSeries, freshStats] = await Promise.all([
-          window.tanko.getAllSeries(),
-          window.tanko.getStats(),
+          window.akasha.getAllSeries(),
+          window.akasha.getStats(),
         ]);
         setSeries(freshSeries);
         setStats(freshStats);
@@ -367,10 +367,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const s = candidates[i];
           setNsfwScanStatus({ current: i + 1, total: candidates.length });
           try {
-            const chs = await window.tanko.getChaptersBySeries(s.id);
+            const chs = await window.akasha.getChaptersBySeries(s.id);
             const result = await analyzeSeriesContentForNsfw(chs, activeReaderIdRef.current);
             if (result.isNsfw) {
-              await window.tanko.setSeriesNsfwResult(s.id, true);
+              await window.akasha.setSeriesNsfwResult(s.id, true);
               flagged += 1;
               setSeries((prev) =>
                 prev.map((item) =>
@@ -378,7 +378,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 )
               );
             } else if (result.checkedPages > 0) {
-              await window.tanko.markSeriesNsfwChecked(s.id);
+              await window.akasha.markSeriesNsfwChecked(s.id);
               setSeries((prev) =>
                 prev.map((item) => (item.id === s.id ? { ...item, nsfwChecked: true } : item))
               );
@@ -418,9 +418,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const runDeepNsfwScan = useCallback(async () => {
     toast('Scanning metadata and page content for NSFW...', 'info');
-    await window.tanko.autoScanNsfw();
-    await window.tanko.resetAllNsfwChecked();
-    const fresh = await window.tanko.getAllSeries();
+    await window.akasha.autoScanNsfw();
+    await window.akasha.resetAllNsfwChecked();
+    const fresh = await window.akasha.getAllSeries();
     setSeries(fresh);
     await runVisualNsfwScan(fresh, true);
   }, [runVisualNsfwScan, toast]);
@@ -448,7 +448,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           const s = candidates[i];
           setMetadataFetchStatus({ current: i + 1, total: candidates.length });
           try {
-            const res = await window.tanko.fetchSeriesMetadata(s.id, false, true);
+            const res = await window.akasha.fetchSeriesMetadata(s.id, false, true);
             if (res.ok && res.series) {
               updatedCount += 1;
               setSeries((prev) =>
@@ -498,7 +498,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const fetchSeriesMetadata = useCallback(
     async (seriesId: number, force = true) => {
       toast('Searching online info & synopsis...', 'info');
-      const res = await window.tanko.fetchSeriesMetadata(seriesId, force, false);
+      const res = await window.akasha.fetchSeriesMetadata(seriesId, force, false);
       if (res.ok && res.series) {
         setSeries((prev) => prev.map((item) => (item.id === seriesId ? res.series! : item)));
         toast(
@@ -530,15 +530,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const s = candidates[i];
         setChapterScanStatus({ current: i + 1, total: candidates.length });
         try {
-          const chs = await window.tanko.getChaptersBySeries(s.id);
+          const chs = await window.akasha.getChaptersBySeries(s.id);
           if (chs.length !== 1 || chs[0].pageCount < 16) {
-            await window.tanko.setSeriesChaptersChecked(s.id, true);
+            await window.akasha.setSeriesChaptersChecked(s.id, true);
             continue;
           }
           const ch = chs[0];
           const splits = await detectVisualChaptersForChapter(ch, activeReaderIdRef.current);
           if (splits && splits.length >= 2) {
-            await window.tanko.splitGenericChapters(ch.id, splits);
+            await window.akasha.splitGenericChapters(ch.id, splits);
             splitCount += 1;
             setSeries((prev) =>
               prev.map((item) =>
@@ -548,7 +548,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
               )
             );
           } else {
-            await window.tanko.setSeriesChaptersChecked(s.id, true);
+            await window.akasha.setSeriesChaptersChecked(s.id, true);
             setSeries((prev) =>
               prev.map((item) => (item.id === s.id ? { ...item, chaptersChecked: true } : item))
             );
@@ -578,22 +578,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const runBatchMetadataFetch = useCallback(async () => {
     toast('Fetching missing info & synopses...', 'info');
-    await window.tanko.resetMissingMetadataFetched();
-    const fresh = await window.tanko.getAllSeries();
+    await window.akasha.resetMissingMetadataFetched();
+    const fresh = await window.akasha.getAllSeries();
     setSeries(fresh);
     await runMetadataAutoFetch(fresh, true);
   }, [runMetadataAutoFetch, toast]);
 
   const refreshAll = useCallback(async () => {
     const [libs, ser, cols, bms, st, oFavs, oBms, oHist] = await Promise.all([
-      window.tanko.getLibraries(),
-      window.tanko.getAllSeries(),
-      window.tanko.getCollections(),
-      window.tanko.getBookmarks(),
-      window.tanko.getStats(),
-      window.tanko.getOnlineFavorites(),
-      window.tanko.getOnlineBookmarks(),
-      window.tanko.getOnlineHistory(),
+      window.akasha.getLibraries(),
+      window.akasha.getAllSeries(),
+      window.akasha.getCollections(),
+      window.akasha.getBookmarks(),
+      window.akasha.getStats(),
+      window.akasha.getOnlineFavorites(),
+      window.akasha.getOnlineBookmarks(),
+      window.akasha.getOnlineHistory(),
     ]);
     setLibraries(libs);
     setSeries(ser);
@@ -623,7 +623,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       seriesId: number,
       onProgress?: (current: number, total: number) => void
     ): Promise<number> => {
-      const chs = await window.tanko.getChaptersBySeries(seriesId);
+      const chs = await window.akasha.getChaptersBySeries(seriesId);
       if (chs.length !== 1) {
         toast('Chapters are already separated for this series', 'info');
         return chs.length;
@@ -635,13 +635,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onProgress
       );
       if (splits && splits.length >= 2) {
-        await window.tanko.splitGenericChapters(ch.id, splits);
+        await window.akasha.splitGenericChapters(ch.id, splits);
         await refreshAll();
         const reason = splits[0].reason ? ` (${splits[0].reason})` : '';
         toast(`Split into ${splits.length} chapters${reason}`, 'success');
         return splits.length;
       }
-      await window.tanko.setSeriesChaptersChecked(seriesId, true);
+      await window.akasha.setSeriesChaptersChecked(seriesId, true);
       setSeries((prev) =>
         prev.map((item) => (item.id === seriesId ? { ...item, chaptersChecked: true } : item))
       );
@@ -655,8 +655,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     let alive = true;
     (async () => {
       const [info, cfg] = await Promise.all([
-        window.tanko.getSystemInfo(),
-        window.tanko.getSettings(),
+        window.akasha.getSystemInfo(),
+        window.akasha.getSettings(),
       ]);
       if (!alive) return;
       setSystemInfo(info);
@@ -667,7 +667,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (alive) setReady(true);
     })();
 
-    const offScan = window.tanko.onScanProgress((prog) => {
+    const offScan = window.akasha.onScanProgress((prog) => {
       setScanProgress(prog);
       if (prog.phase === 'done') {
         setTimeout(() => setScanProgress(null), 1600);
@@ -677,10 +677,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setTimeout(() => setScanProgress(null), 2600);
       }
     });
-    const offLib = window.tanko.onLibraryChanged(() => {
+    const offLib = window.akasha.onLibraryChanged(() => {
       refreshAll().catch(() => {});
     });
-    const offTheme = window.tanko.onThemeChanged((info) => {
+    const offTheme = window.akasha.onThemeChanged((info) => {
       setSysIsDark(info.isDark);
       if (info.accentColor) setSysAccent(info.accentColor);
     });
@@ -704,7 +704,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', resolvedTheme);
-    window.tanko.setTitleBarTheme(resolvedTheme === 'dark').catch(() => {});
+    window.akasha.setTitleBarTheme(resolvedTheme === 'dark').catch(() => {});
   }, [resolvedTheme]);
 
   useEffect(() => {
@@ -735,11 +735,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setCollectionModalSeries(null);
       if (mode === 'local') {
         // Refresh local library silently so newly downloaded online chapters appear right away
-        window.tanko.getLibraries().then(setLibraries).catch(() => {});
-        window.tanko.getAllSeries().then(setSeries).catch(() => {});
-        window.tanko.getStats().then(setStats).catch(() => {});
+        window.akasha.getLibraries().then(setLibraries).catch(() => {});
+        window.akasha.getAllSeries().then(setSeries).catch(() => {});
+        window.akasha.getStats().then(setStats).catch(() => {});
       }
-      window.tanko.updateSettings({ appMode: mode }).then(setSettings).catch(() => {});
+      window.akasha.updateSettings({ appMode: mode }).then(setSettings).catch(() => {});
     },
     []
   );
@@ -784,8 +784,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const closeOnlineReader = useCallback(() => {
     setActiveOnlineReader(null);
-    window.tanko.getOnlineHistory().then(setOnlineHistoryRaw).catch(() => {});
-    window.tanko.getOnlineBookmarks().then(setOnlineBookmarksRaw).catch(() => {});
+    window.akasha.getOnlineHistory().then(setOnlineHistoryRaw).catch(() => {});
+    window.akasha.getOnlineBookmarks().then(setOnlineBookmarksRaw).catch(() => {});
   }, []);
 
   const showOnlineNsfw = settings?.showOnlineNsfw ?? false;
@@ -814,8 +814,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleOnlineFavorite = useCallback(
     async (item: OnlineMangaItem) => {
-      const added = await window.tanko.toggleOnlineFavorite(item);
-      const list = await window.tanko.getOnlineFavorites();
+      const added = await window.akasha.toggleOnlineFavorite(item);
+      const list = await window.akasha.getOnlineFavorites();
       setOnlineFavoritesRaw(list);
       toast(
         added
@@ -837,8 +837,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pageUrl: string | null;
       note?: string;
     }) => {
-      const bm = await window.tanko.addOnlineBookmark(input);
-      const list = await window.tanko.getOnlineBookmarks();
+      const bm = await window.akasha.addOnlineBookmark(input);
+      const list = await window.akasha.getOnlineBookmarks();
       setOnlineBookmarksRaw(list);
       return bm;
     },
@@ -846,7 +846,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   );
 
   const removeOnlineBookmark = useCallback(async (id: number) => {
-    await window.tanko.removeOnlineBookmark(id);
+    await window.akasha.removeOnlineBookmark(id);
     setOnlineBookmarksRaw((prev) => prev.filter((b) => b.id !== id));
   }, []);
 
@@ -859,13 +859,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       pageIndex: number;
       totalPages: number;
     }) => {
-      await window.tanko.saveOnlineHistory(input);
+      await window.akasha.saveOnlineHistory(input);
     },
     []
   );
 
   const removeOnlineHistory = useCallback(async (itemKey: string) => {
-    await window.tanko.removeOnlineHistory(itemKey);
+    await window.akasha.removeOnlineHistory(itemKey);
     setOnlineHistoryRaw((prev) => prev.filter((h) => h.itemKey !== itemKey));
   }, []);
 
@@ -882,21 +882,21 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setOnlineHomeLoading(true);
       try {
         const [tr, pop, lat] = await Promise.all([
-          window.tanko.browseOnline({
+          window.akasha.browseOnline({
             source: 'anilist',
             sort: 'trending',
             page: 1,
             perPage: 12,
             includeNsfw,
           }),
-          window.tanko.browseOnline({
+          window.akasha.browseOnline({
             source: 'anilist',
             sort: 'popular',
             page: 1,
             perPage: 12,
             includeNsfw,
           }),
-          window.tanko.browseOnline({
+          window.akasha.browseOnline({
             source: 'mangadex',
             sort: 'latest',
             page: 1,
@@ -959,15 +959,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const updateSettings = useCallback(async (patch: Partial<AppSettings>) => {
-    const updated = await window.tanko.updateSettings(patch);
+    const updated = await window.akasha.updateSettings(patch);
     setSettings(updated);
   }, []);
 
   const addLibraryFolder = useCallback(async () => {
-    const folder = await window.tanko.pickFolder();
+    const folder = await window.akasha.pickFolder();
     if (!folder) return;
     toast(`Scanning ${folder}...`, 'info');
-    await window.tanko.addLibrary(folder);
+    await window.akasha.addLibrary(folder);
     toast('Library folder added', 'success');
     await refreshAll();
   }, [refreshAll, toast]);
@@ -982,10 +982,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         'info'
       );
       await Promise.all([
-        window.tanko.resetMissingChaptersChecked(),
-        window.tanko.resetMissingMetadataFetched(),
+        window.akasha.resetMissingChaptersChecked(),
+        window.akasha.resetMissingMetadataFetched(),
       ]);
-      await window.tanko.scanAllLibraries(forceCovers);
+      await window.akasha.scanAllLibraries(forceCovers);
       await refreshAll();
       toast('Library rescanned — checking chapters & missing info', 'success');
     },
@@ -994,7 +994,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleFavorite = useCallback(
     async (seriesId: number) => {
-      const updated = await window.tanko.toggleFavorite(seriesId);
+      const updated = await window.akasha.toggleFavorite(seriesId);
       if (updated) {
         toast(
           updated.isFavorite
@@ -1010,7 +1010,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleNsfw = useCallback(
     async (seriesId: number) => {
-      const updated = await window.tanko.toggleNsfw(seriesId);
+      const updated = await window.akasha.toggleNsfw(seriesId);
       if (updated) {
         const hiddenNow = settings?.showNsfw === false;
         toast(
@@ -1098,7 +1098,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const isScanning =
     scanProgress !== null && scanProgress.phase !== 'done' && scanProgress.phase !== 'error';
 
-  // Global Panic Button Hotkey: immediately hide/show NSFW manga & exit NSFW reader
+  // Global Panic Button Hotkey: hide NSFW and switch to the most recently read SFW title; press again to restore
   useEffect(() => {
     const panicCode = settings?.panicHotkey ?? 'Backquote';
     if (!panicCode || panicCode === 'none') return;
@@ -1118,8 +1118,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const currentlyVisible = Boolean(settings?.showNsfw || settings?.showOnlineNsfw);
       const next = !currentlyVisible;
 
+      // Title of the safe series the panic key switched to, if any.
+      let openedTitle: string | null = null;
+
       if (!next) {
-        // Immediately close any open NSFW reader or detail view
+        // Close any open NSFW reader or detail view, keeping a reader that is already safe.
+        let safeReaderOpen = false;
         if (activeReaderChapter) {
           const activeSeries = series.find((s) =>
             s.latestChapterId === activeReaderChapter.chapterId ||
@@ -1128,10 +1132,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           );
           if (!activeSeries || activeSeries.isNsfw) {
             setActiveReaderChapter(null);
+          } else {
+            safeReaderOpen = true;
           }
         }
-        if (activeOnlineReader?.manga.isNsfw) {
-          setActiveOnlineReader(null);
+        if (activeOnlineReader) {
+          if (activeOnlineReader.manga.isNsfw) {
+            setActiveOnlineReader(null);
+          } else {
+            safeReaderOpen = true;
+          }
         }
         if (selectedSeriesId != null) {
           const sel = series.find((s) => s.id === selectedSeriesId);
@@ -1140,11 +1150,43 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (selectedOnlineItem?.isNsfw) {
           setSelectedOnlineItem(null);
         }
+
+        // Put something innocent on screen: reopen the most recently read SFW title, local or online.
+        if (!safeReaderOpen) {
+          const localPick = series
+            .filter((s) => !s.isNsfw && s.lastReadAt != null && s.resumeChapterId != null)
+            .sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0))[0];
+          const onlinePick = onlineHistoryRaw
+            .filter((h) => !h.isNsfw)
+            .sort((a, b) => b.lastReadAt - a.lastReadAt)[0];
+
+          if (localPick && (!onlinePick || (localPick.lastReadAt ?? 0) >= onlinePick.lastReadAt)) {
+            setActiveOnlineReader(null);
+            setActiveReaderChapter({
+              chapterId: localPick.resumeChapterId as number,
+              initialPage: localPick.resumePage,
+            });
+            openedTitle = localPick.title;
+          } else if (onlinePick) {
+            setActiveReaderChapter(null);
+            setActiveOnlineReader({
+              manga: onlinePick.manga,
+              chapter: onlinePick.chapter,
+              chapters: onlinePick.chapters,
+              initialPage: onlinePick.pageIndex,
+            });
+            openedTitle = onlinePick.manga.title;
+          }
+        }
       }
 
       void updateSettings({ showNsfw: next, showOnlineNsfw: next });
       toast(
-        next ? 'NSFW reading enabled (Panic key)' : 'Panic: NSFW hidden immediately',
+        next
+          ? 'NSFW reading enabled (Panic key)'
+          : openedTitle
+            ? `Panic: NSFW hidden · opened ${openedTitle}`
+            : 'Panic: NSFW hidden immediately',
         next ? 'info' : 'success'
       );
     };
@@ -1160,6 +1202,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     selectedSeriesId,
     selectedOnlineItem,
     series,
+    onlineHistoryRaw,
     updateSettings,
     toast,
   ]);

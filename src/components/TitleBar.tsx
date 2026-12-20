@@ -1,8 +1,6 @@
-import { ArrowLeft, Eye, EyeOff, FolderPlus, Globe, HardDrive, Loader2, Menu, Minus, Moon, RefreshCw, Search, Square, Sun, X } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
+import { ArrowLeft, Eye, EyeOff, FolderPlus, Globe, HardDrive, Loader2, Menu, Moon, RefreshCw, Search, Sun, X } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import { isTauriRuntime } from '@/lib/tankoBridge';
-import appIcon from '../../resources/icon.svg';
+import appIcon from '../../resources/icon.png';
 
 export function TitleBar() {
   const {
@@ -36,14 +34,8 @@ export function TitleBar() {
   const showOnlineNsfw = settings?.showOnlineNsfw ?? false;
   const activeNsfwVisible = appMode === 'online' ? showOnlineNsfw : showNsfw;
 
-  const isTauri = isTauriRuntime();
-
   return (
-    <header
-      className="app-titlebar"
-      data-tauri-drag-region={isTauri ? true : undefined}
-      style={isTauri ? { paddingRight: 10 } : undefined}
-    >
+    <header className="app-titlebar">
       <div className="app-titlebar-no-drag" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
         <button
           className="icon-btn icon-btn-sm"
@@ -63,8 +55,8 @@ export function TitleBar() {
           <Menu size={16} />
         </button>
         <div className="titlebar-brand">
-          <img src={appIcon} alt="Tankō" />
-          <span>Tankō</span>
+          <img src={appIcon} alt="Akasha" />
+          <span>Akasha</span>
         </div>
       </div>
 
@@ -211,35 +203,6 @@ export function TitleBar() {
         >
           {resolvedTheme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
         </button>
-        {isTauri && (
-          <div style={{ display: 'flex', alignItems: 'center', marginLeft: 6, gap: 2 }}>
-            <button
-              className="icon-btn icon-btn-sm"
-              onClick={() => void invoke('window_minimize')}
-              title="Minimize"
-              aria-label="Minimize"
-            >
-              <Minus size={14} />
-            </button>
-            <button
-              className="icon-btn icon-btn-sm"
-              onClick={() => void invoke('window_toggle_maximize')}
-              title="Maximize / Restore"
-              aria-label="Maximize"
-            >
-              <Square size={12} />
-            </button>
-            <button
-              className="icon-btn icon-btn-sm"
-              onClick={() => void invoke('window_close')}
-              title="Close"
-              aria-label="Close"
-              style={{ color: '#FB7185' }}
-            >
-              <X size={15} />
-            </button>
-          </div>
-        )}
       </div>
     </header>
   );

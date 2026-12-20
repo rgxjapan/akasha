@@ -1,6 +1,11 @@
+//! Archive / folder page listing and reading, ComicInfo.xml parsing and in-archive chapter
+//! detection. Behaviour follows v1 electron/archive.ts.
+
 use lru::LruCache;
 use once_cell::sync::Lazy;
+use regex::Regex;
 use std::cmp::Ordering;
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::num::NonZeroUsize;
@@ -24,30 +29,65 @@ pub fn clear_archive_caches() {
     }
 }
 
+fn base_name(name: &str) -> &str {
+    name.rsplit(['/', '\\']).next().unwrap_or(name)
+}
+
+fn lower_ext(name: &str) -> String {
+    Path::new(base_name(name))
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_lowercase())
+        .unwrap_or_default()
+}
+
+fn is_comic_info_name(name: &str) -> bool {
+    base_name(name).eq_ignore_ascii_case("comicinfo.xml")
+}
+
 pub fn is_image_name(name: &str) -> bool {
-    let lower = name.to_lowercase();
-    if lower.contains("__macosx") || Path::new(&lower).file_name().and_then(|s| s.to_str()).is_some_and(|f| f.starts_with('.')) {
+    let base = base_name(name);
+    if base.starts_with('.') || base.starts_with("__MACOSX") {
+        return false;
+    }
+    if name.contains("__MACOSX/") || name.contains("__MACOSX\\") {
         return false;
     }
     matches!(
-        Path::new(&lower).extension().and_then(|e| e.to_str()),
-        Some("jpg" | "jpeg" | "png" | "webp" | "avif" | "gif" | "bmp")
+        lower_ext(name).as_str(),
+        "jpg" | "jpeg" | "png" | "webp" | "avif" | "gif" | "bmp" | "jfif"
     )
 }
 
-pub fn get_mime_type(name: &str) -> &'static str {
-    let lower = name.to_lowercase();
-    match Path::new(&lower).extension().and_then(|e| e.to_str()) {
-        Some("png") => "image/png",
-        Some("webp") => "image/webp",
-        Some("avif") => "image/avif",
-        Some("gif") => "image/gif",
-        Some("bmp") => "image/bmp",
-        Some("pdf") => "application/pdf",
-        _ => "image/jpeg",
+pub fn is_archive_or_pdf_name(name: &str) -> bool {
+    matches!(lower_ext(name).as_str(), "cbz" | "zip" | "cbr" | "rar" | "cb7" | "7z" | "pdf")
+}
+
+pub fn format_from_name(name: &str) -> Option<&'static str> {
+    match lower_ext(name).as_str() {
+        "cbz" | "zip" => Some("cbz"),
+        "cbr" | "rar" => Some("cbr"),
+        "cb7" | "7z" => Some("cb7"),
+        "pdf" => Some("pdf"),
+        _ => None,
     }
 }
 
+pub fn get_mime_type(name: &str) -> &'static str {
+    match lower_ext(name).as_str() {
+        "jpg" | "jpeg" | "jfif" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Natural, case-insensitive ordering ("page2" < "page10").
 pub fn nat_cmp(a: &str, b: &str) -> Ordering {
     let mut ia = a.chars().peekable();
     let mut ib = b.chars().peekable();
@@ -90,8 +130,8 @@ pub fn nat_cmp(a: &str, b: &str) -> Ordering {
             (Some(ca), Some(cb)) => {
                 ia.next();
                 ib.next();
-                let la = ca.to_ascii_lowercase();
-                let lb = cb.to_ascii_lowercase();
+                let la = ca.to_lowercase().next().unwrap_or(ca);
+                let lb = cb.to_lowercase().next().unwrap_or(cb);
                 if la != lb {
                     return la.cmp(&lb);
                 }
@@ -176,7 +216,7 @@ fn list_zip(path: &Path, mtime_ms: u128) -> CachedArchiveInfo {
                         continue;
                     }
                     let name = entry.name().to_string();
-                    if name.to_lowercase().ends_with("comicinfo.xml") && comic_idx.is_none() {
+                    if is_comic_info_name(&name) && comic_idx.is_none() {
                         comic_idx = Some(i);
                     } else if is_image_name(&name) {
                         pages.push(name);
@@ -215,7 +255,7 @@ fn list_7z(path: &Path, mtime_ms: u128) -> CachedArchiveInfo {
             }
         }
         let _ = reader.for_each_entries(|entry, r| {
-            if !entry.is_directory() && entry.name().to_lowercase().ends_with("comicinfo.xml") {
+            if !entry.is_directory() && is_comic_info_name(entry.name()) {
                 let mut s = String::new();
                 if r.read_to_string(&mut s).is_ok() {
                     comic_info_xml = Some(s);
@@ -258,7 +298,7 @@ fn list_rar(path: &Path, mtime_ms: u128) -> CachedArchiveInfo {
     if let Ok(mut archive) = unrar::Archive::new(path).open_for_processing() {
         while let Ok(Some(header)) = archive.read_header() {
             let name = header.entry().filename.to_string_lossy().to_string();
-            if !header.entry().is_directory() && name.to_lowercase().ends_with("comicinfo.xml") {
+            if !header.entry().is_directory() && is_comic_info_name(&name) {
                 if let Ok((bytes, next)) = header.read() {
                     comic_info_xml = String::from_utf8(bytes).ok();
                     let _ = next;
@@ -283,7 +323,14 @@ fn list_rar(path: &Path, mtime_ms: u128) -> CachedArchiveInfo {
 
 pub fn read_chapter_page(format: &str, target_path: &str, page_name: &str) -> Option<Vec<u8>> {
     match format {
-        "folder" => fs::read(Path::new(target_path).join(page_name)).ok(),
+        "folder" => {
+            // Page names come from our own directory listing; still refuse anything that escapes the folder.
+            let rel = Path::new(page_name);
+            if rel.is_absolute() || rel.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
+                return None;
+            }
+            fs::read(Path::new(target_path).join(rel)).ok()
+        }
         "cbz" => {
             let file = File::open(target_path).ok()?;
             let mut archive = zip::ZipArchive::new(file).ok()?;
@@ -343,47 +390,472 @@ pub fn write_cbz_archive(dest_path: &Path, entries: &[(String, Vec<u8>)]) -> Res
     Ok(())
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct ParsedComicInfo {
     pub title: Option<String>,
     pub series: Option<String>,
-    pub number: Option<f64>,
-    pub volume: Option<f64>,
+    pub number: Option<String>,
+    pub volume: Option<String>,
     pub summary: Option<String>,
     pub writer: Option<String>,
     pub penciller: Option<String>,
+    pub inker: Option<String>,
     pub publisher: Option<String>,
     pub year: Option<i64>,
     pub genres: Vec<String>,
     pub tags: Vec<String>,
-    pub manga: Option<String>,
+    pub age_rating: Option<String>,
+    pub web: Option<String>,
+    /// True when <Manga> says the book reads right-to-left ("Yes", "YesAndRightToLeft", "RightToLeft").
+    pub manga: bool,
+}
+
+fn split_list(val: &str) -> Vec<String> {
+    val.split([',', ';', '|'])
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 pub fn parse_comic_info(xml: &str) -> Option<ParsedComicInfo> {
-    let doc = roxmltree::Document::parse(xml).ok()?;
+    let doc = roxmltree::Document::parse(xml.trim_start_matches('\u{feff}')).ok()?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "ComicInfo" {
+        return None;
+    }
     let mut info = ParsedComicInfo::default();
-    for node in doc.descendants().filter(|n| n.is_element()) {
-        let text = node.text().map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
-        let Some(val) = text else { continue };
+    for node in root.children().filter(|n| n.is_element()) {
+        let Some(val) = node.text().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()) else {
+            continue;
+        };
         match node.tag_name().name() {
             "Title" => info.title = Some(val),
             "Series" => info.series = Some(val),
-            "Number" => info.number = val.parse().ok(),
-            "Volume" => info.volume = val.parse().ok(),
+            "Number" => info.number = Some(val),
+            "Volume" => info.volume = Some(val),
             "Summary" => info.summary = Some(val),
             "Writer" => info.writer = Some(val),
             "Penciller" => info.penciller = Some(val),
+            "Inker" => info.inker = Some(val),
             "Publisher" => info.publisher = Some(val),
-            "Year" => info.year = val.parse().ok(),
-            "Genre" => {
-                info.genres = val.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            "Year" => info.year = leading_int(&val),
+            "Genre" => info.genres = split_list(&val),
+            "Tags" => info.tags = split_list(&val),
+            "AgeRating" => info.age_rating = Some(val),
+            "Web" => info.web = Some(val),
+            "Manga" => {
+                let lower = val.to_lowercase();
+                info.manga = lower.contains("yes") || lower == "righttoleft";
             }
-            "Tags" => {
-                info.tags = val.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-            }
-            "Manga" => info.manga = Some(val),
             _ => {}
         }
     }
     Some(info)
+}
+
+/// parseInt()-style: leading integer of the string, if any.
+fn leading_int(s: &str) -> Option<i64> {
+    let t = s.trim();
+    let end = t
+        .char_indices()
+        .take_while(|(i, c)| c.is_ascii_digit() || (*i == 0 && (*c == '-' || *c == '+')))
+        .map(|(i, c)| i + c.len_utf8())
+        .last()?;
+    t[..end].parse().ok()
+}
+
+// ==================== VOLUME / CHAPTER NUMBER PARSING ====================
+
+static RE_VOL: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(?:vol(?:ume)?\.?\s*|v)(\d+(?:\.\d+)?)").unwrap());
+static RE_CH: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(?:ch(?:apter)?\.?\s*|c|#)(\d+(?:\.\d+)?)").unwrap());
+static RE_CH_EP: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"(?i)(?:ch(?:apter)?\.?\s*|ep(?:isode)?\.?\s*|c|#)(\d+(?:\.\d+)?)").unwrap());
+static RE_NUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"\d+(?:\.\d+)?").unwrap());
+static RE_MEDIA_EXT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\.(cbz|zip|cbr|rar|cb7|7z|pdf)$").unwrap());
+static RE_IMAGE_EXT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\.(jpg|jpeg|png|webp|avif|gif|bmp|jfif)$").unwrap());
+static RE_WS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VolCh {
+    pub number: Option<f64>,
+    pub volume: Option<f64>,
+}
+
+fn parse_vol_ch(clean: &str, with_episode: bool) -> VolCh {
+    let vol_match = RE_VOL.captures(clean);
+    let ch_re: &Regex = if with_episode { &RE_CH_EP } else { &RE_CH };
+    let volume = vol_match.as_ref().and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<f64>().ok());
+    let mut number = ch_re.captures(clean).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<f64>().ok());
+    if number.is_none() {
+        // Strip the volume token and take the last standalone number
+        let stripped = match vol_match.as_ref().and_then(|c| c.get(0)) {
+            Some(m) => format!("{} {}", &clean[..m.start()], &clean[m.end()..]),
+            None => clean.to_string(),
+        };
+        number = RE_NUM.find_iter(&stripped).last().and_then(|m| m.as_str().parse::<f64>().ok());
+    }
+    VolCh {
+        number: number.filter(|n| n.is_finite()),
+        volume: volume.filter(|n| n.is_finite()),
+    }
+}
+
+/// Chapter / volume numbers from a chapter file or folder name ("Vol 2 Ch 03.cbz", "012").
+pub fn parse_chapter_number(name: &str) -> VolCh {
+    parse_vol_ch(&RE_MEDIA_EXT.replace(name, ""), false)
+}
+
+fn parse_slice_vol_and_ch(raw: &str) -> VolCh {
+    parse_vol_ch(&RE_IMAGE_EXT.replace(raw, "").replace('_', " "), true)
+}
+
+/// "My_Series  v2.cbz" -> "My Series v2"
+pub fn clean_title(raw_name: &str) -> String {
+    let without_ext = RE_MEDIA_EXT.replace(raw_name, "");
+    RE_WS.replace_all(&without_ext.replace('_', " "), " ").trim().to_string()
+}
+
+/// Formats like JavaScript's number-to-string: 2 -> "2", 2.5 -> "2.5".
+pub fn fmt_num(n: f64) -> String {
+    if n.fract() == 0.0 && n.abs() < 1e15 {
+        format!("{}", n as i64)
+    } else {
+        format!("{n}")
+    }
+}
+
+// ==================== IN-ARCHIVE CHAPTER DETECTION ====================
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VirtualChapterSlice {
+    pub sub_key: String,
+    pub title: String,
+    pub number: Option<f64>,
+    pub volume: Option<f64>,
+    pub page_start: i64,
+    /// Exclusive.
+    pub page_end: i64,
+    pub page_count: i64,
+}
+
+static RE_SHORTHAND_LABEL: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)^(?:v(?:ol(?:ume)?)?\.?\s*\d+(?:\.\d+)?[\s\-._]*)?(?:ch(?:apter)?|ep(?:isode)?|c)\.?\s*\d+(?:\.\d+)?$").unwrap()
+});
+static RE_FN_VOL_CH: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:vol(?:ume)?\.?\s*|v)(\d+(?:\.\d+)?)[\s\-._]*(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)(?:[\s\-._p]|$)").unwrap()
+});
+static RE_FN_CH: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(chapter|chap|ch|episode|ep)\.?\s*(\d+(?:\.\d+)?)(?:[\s\-._p]|$)").unwrap()
+});
+static RE_PAREN_GROUP: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\d{1,4}(?:\.\d+)?)\s*\((\d+)\)$").unwrap());
+
+fn normalize_chapter_label(raw: &str) -> String {
+    let cleaned = RE_WS.replace_all(&raw.replace('_', " "), " ").trim().to_string();
+    // Expand shorthand like "ch02" / "c03" into "Chapter 2" / "Vol 1 · Chapter 2"
+    if RE_SHORTHAND_LABEL.is_match(&cleaned) {
+        let parsed = parse_slice_vol_and_ch(&cleaned);
+        let ch_label = match parsed.number {
+            Some(n) => format!("Chapter {}", fmt_num(n)),
+            None => cleaned.clone(),
+        };
+        return match parsed.volume {
+            Some(v) => format!("Vol {} · {}", fmt_num(v), ch_label),
+            None => ch_label,
+        };
+    }
+    cleaned
+}
+
+fn file_stem(page_path: &str) -> &str {
+    let base = base_name(page_path);
+    match base.rfind('.') {
+        Some(idx) if idx > 0 => &base[..idx],
+        _ => base,
+    }
+}
+
+struct FilenameKey {
+    key: String,
+    title: String,
+    number: Option<f64>,
+    volume: Option<f64>,
+}
+
+/// Explicit chapter tokens in a page file name: ch01_001, ch. 2 - 03, chapter_03_p01, v01c02_004, ep02-01
+fn extract_filename_chapter_key(page_path: &str) -> Option<FilenameKey> {
+    let stem = file_stem(page_path);
+    if let Some(c) = RE_FN_VOL_CH.captures(stem) {
+        let vol: f64 = c.get(1)?.as_str().parse().ok()?;
+        let ch: f64 = c.get(2)?.as_str().parse().ok()?;
+        return Some(FilenameKey {
+            key: format!("v{}c{}", fmt_num(vol), fmt_num(ch)),
+            title: format!("Vol {} · Chapter {}", fmt_num(vol), fmt_num(ch)),
+            volume: Some(vol),
+            number: Some(ch),
+        });
+    }
+    if let Some(c) = RE_FN_CH.captures(stem) {
+        let ch: f64 = c.get(2)?.as_str().parse().ok()?;
+        let word = if c.get(1)?.as_str().to_lowercase().starts_with("ep") { "Episode" } else { "Chapter" };
+        return Some(FilenameKey {
+            key: format!("{}-{}", word.to_lowercase(), fmt_num(ch)),
+            title: format!("{} {}", word, fmt_num(ch)),
+            volume: None,
+            number: Some(ch),
+        });
+    }
+    None
+}
+
+struct Group {
+    key: String,
+    start: usize,
+    end: usize,
+}
+
+fn group_runs<'a>(keys: impl Iterator<Item = (usize, &'a str)>) -> Vec<Group> {
+    let mut groups: Vec<Group> = Vec::new();
+    for (i, key) in keys {
+        match groups.last_mut() {
+            Some(last) if last.key == key => last.end = i + 1,
+            _ => groups.push(Group { key: key.to_string(), start: i, end: i + 1 }),
+        }
+    }
+    groups
+}
+
+fn keys_are_unique(groups: &[Group]) -> bool {
+    let unique: HashSet<&str> = groups.iter().map(|g| g.key.as_str()).collect();
+    unique.len() == groups.len()
+}
+
+/// Detects whether one archive's sorted page list bundles several chapters, via subfolders
+/// ("Chapter 01/001.jpg"), filename prefixes ("ch01_001.jpg") or batch numbering ("001 (1).jpg").
+/// Returns None when the archive looks like a single chapter.
+pub fn detect_chapters_in_page_list(pages: &[String]) -> Option<Vec<VirtualChapterSlice>> {
+    if pages.len() < 4 {
+        return None;
+    }
+
+    // Strategy A: subfolder grouping inside the archive
+    let norm_dirs: Vec<Vec<&str>> = pages
+        .iter()
+        .map(|p| {
+            let parts: Vec<&str> = p.split(['\\', '/']).filter(|s| !s.is_empty()).collect();
+            if parts.len() > 1 {
+                parts[..parts.len() - 1].to_vec()
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+    let dir_set: HashSet<String> = norm_dirs.iter().map(|d| d.join("/")).collect();
+
+    if dir_set.len() >= 2 {
+        // Strip common leading wrapper folder(s), e.g. "MyManga/Ch 1/01.jpg" -> "Ch 1"
+        let mut common_len = 0usize;
+        if norm_dirs.iter().all(|d| !d.is_empty()) {
+            let first = &norm_dirs[0];
+            while common_len < first.len() {
+                let token = first[common_len];
+                if norm_dirs.iter().all(|d| d.len() > common_len && d[common_len] == token) {
+                    common_len += 1;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        let rel_keys: Vec<String> = norm_dirs
+            .iter()
+            .map(|d| d.get(common_len..).map(|r| r.join("/")).unwrap_or_default())
+            .collect();
+        let groups = group_runs(rel_keys.iter().enumerate().map(|(i, k)| (i, k.as_str())));
+
+        // Ignore single-page folders (cover / credits); folders must not repeat out of order.
+        let substantive = groups.iter().filter(|g| g.end - g.start >= 2).count();
+        if substantive >= 2 && keys_are_unique(&groups) {
+            let slices: Vec<VirtualChapterSlice> = groups
+                .iter()
+                .filter(|g| g.end - g.start >= 2)
+                .map(|g| {
+                    let label = if g.key.is_empty() {
+                        "Prologue / Cover".to_string()
+                    } else {
+                        normalize_chapter_label(&g.key.replace('/', " · "))
+                    };
+                    let parsed = parse_slice_vol_and_ch(if g.key.is_empty() { &label } else { &g.key });
+                    VirtualChapterSlice {
+                        sub_key: format!("dir:{}", if g.key.is_empty() { "root" } else { &g.key }),
+                        title: label,
+                        number: parsed.number,
+                        volume: parsed.volume,
+                        page_start: g.start as i64,
+                        page_end: g.end as i64,
+                        page_count: (g.end - g.start) as i64,
+                    }
+                })
+                .collect();
+            if slices.len() >= 2 {
+                return Some(slices);
+            }
+        }
+    }
+
+    // Strategy B: filename chapter prefixes inside a flat archive (ch01_001.jpg, ch02_001.jpg)
+    let extracted: Vec<Option<FilenameKey>> = pages.iter().map(|p| extract_filename_chapter_key(p)).collect();
+    let matched = extracted.iter().filter(|e| e.is_some()).count();
+    if matched >= 4.max(pages.len() * 7 / 10) {
+        let groups = group_runs(
+            extracted
+                .iter()
+                .enumerate()
+                .filter_map(|(i, e)| e.as_ref().map(|k| (i, k.key.as_str()))),
+        );
+        if groups.iter().filter(|g| g.end - g.start >= 2).count() >= 2 && keys_are_unique(&groups) {
+            return Some(
+                groups
+                    .iter()
+                    .filter(|g| g.end - g.start >= 2)
+                    .filter_map(|g| {
+                        let info = extracted[g.start].as_ref()?;
+                        Some(VirtualChapterSlice {
+                            sub_key: format!("fn:{}", g.key),
+                            title: info.title.clone(),
+                            number: info.number,
+                            volume: info.volume,
+                            page_start: g.start as i64,
+                            page_end: g.end as i64,
+                            page_count: (g.end - g.start) as i64,
+                        })
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    // Strategy C: batch-numbered group prefixes, e.g. "001 (1).webp", "001 (2).webp", "002 (1).webp"
+    let paren: Vec<Option<f64>> = pages
+        .iter()
+        .map(|p| {
+            RE_PAREN_GROUP
+                .captures(file_stem(p))
+                .and_then(|c| c.get(1))
+                .and_then(|m| m.as_str().parse::<f64>().ok())
+        })
+        .collect();
+    let paren_matched = paren.iter().filter(|m| m.is_some()).count();
+    if paren_matched >= 4.max(pages.len() * 8 / 10) {
+        let keys: Vec<Option<String>> = paren.iter().map(|m| m.map(fmt_num)).collect();
+        let groups = group_runs(keys.iter().enumerate().filter_map(|(i, k)| k.as_deref().map(|k| (i, k))));
+        if groups.iter().filter(|g| g.end - g.start >= 2).count() >= 2 && keys_are_unique(&groups) {
+            return Some(
+                groups
+                    .iter()
+                    .filter(|g| g.end - g.start >= 2)
+                    .map(|g| VirtualChapterSlice {
+                        sub_key: format!("num:{}", g.key),
+                        title: format!("Chapter {}", g.key),
+                        number: paren[g.start],
+                        volume: None,
+                        page_start: g.start as i64,
+                        page_end: g.end as i64,
+                        page_count: (g.end - g.start) as i64,
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    None
+}
+
+/// The page names a chapter actually covers: the whole list, or its [page_start, page_end) slice.
+pub fn slice_chapter_pages(all: &[String], page_start: Option<i64>, page_end: Option<i64>) -> &[String] {
+    match (page_start, page_end) {
+        (Some(s), Some(e)) => {
+            let start = (s.max(0) as usize).min(all.len());
+            let end = (e.max(0) as usize).clamp(start, all.len());
+            &all[start..end]
+        }
+        _ => all,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn natural_order() {
+        let mut v = names(&["page10.jpg", "page2.jpg", "Page1.jpg"]);
+        v.sort_by(|a, b| nat_cmp(a, b));
+        assert_eq!(v, names(&["Page1.jpg", "page2.jpg", "page10.jpg"]));
+    }
+
+    #[test]
+    fn chapter_numbers() {
+        assert_eq!(parse_chapter_number("Chapter 01 - Iron Clouds"), VolCh { number: Some(1.0), volume: None });
+        assert_eq!(parse_chapter_number("Vol 2 Ch 03.cbz"), VolCh { number: Some(3.0), volume: Some(2.0) });
+        assert_eq!(parse_chapter_number("Volume 2 Chapter 3"), VolCh { number: Some(3.0), volume: Some(2.0) });
+        assert_eq!(parse_chapter_number("012 [Group]").number, Some(12.0));
+        assert_eq!(parse_chapter_number("Issue 01.pdf").number, Some(1.0));
+        assert_eq!(parse_chapter_number("Extras"), VolCh { number: None, volume: None });
+    }
+
+    #[test]
+    fn titles_are_cleaned() {
+        assert_eq!(clean_title("My_Series  v2.cbz"), "My Series v2");
+        assert_eq!(clean_title("Episode 01.cb7"), "Episode 01");
+    }
+
+    #[test]
+    fn detects_subfolder_chapters() {
+        let pages = names(&["Book/Ch 01/1.jpg", "Book/Ch 01/2.jpg", "Book/Ch 02/1.jpg", "Book/Ch 02/2.jpg"]);
+        let slices = detect_chapters_in_page_list(&pages).expect("two chapters");
+        assert_eq!(slices.len(), 2);
+        assert_eq!(slices[0].sub_key, "dir:Ch 01");
+        assert_eq!(slices[0].title, "Chapter 1");
+        assert_eq!((slices[1].page_start, slices[1].page_end, slices[1].page_count), (2, 4, 2));
+    }
+
+    #[test]
+    fn detects_filename_prefix_chapters() {
+        let pages = names(&["ch01_001.jpg", "ch01_002.jpg", "ch02_001.jpg", "ch02_002.jpg"]);
+        let slices = detect_chapters_in_page_list(&pages).expect("two chapters");
+        assert_eq!(slices[0].sub_key, "fn:chapter-1");
+        assert_eq!(slices[1].title, "Chapter 2");
+    }
+
+    #[test]
+    fn detects_paren_groups_and_ignores_single_chapter() {
+        let pages = names(&["001 (1).jpg", "001 (2).jpg", "002 (1).jpg", "002 (2).jpg"]);
+        let slices = detect_chapters_in_page_list(&pages).expect("two chapters");
+        assert_eq!(slices[1].sub_key, "num:2");
+        let single = names(&["001.jpg", "002.jpg", "003.jpg", "004.jpg", "005.jpg"]);
+        assert!(detect_chapters_in_page_list(&single).is_none());
+    }
+
+    #[test]
+    fn comic_info_fields() {
+        let xml = "<?xml version=\"1.0\"?><ComicInfo><Series>S</Series><Genre>Action; Drama|Sci-Fi</Genre><Manga>YesAndRightToLeft</Manga><Year>2024</Year><AgeRating>Teen</AgeRating></ComicInfo>";
+        let ci = parse_comic_info(xml).unwrap();
+        assert_eq!(ci.series.as_deref(), Some("S"));
+        assert_eq!(ci.genres, names(&["Action", "Drama", "Sci-Fi"]));
+        assert!(ci.manga);
+        assert_eq!(ci.year, Some(2024));
+        assert_eq!(ci.age_rating.as_deref(), Some("Teen"));
+    }
+
+    #[test]
+    fn page_slices_use_exclusive_end() {
+        let all = names(&["a", "b", "c", "d"]);
+        assert_eq!(slice_chapter_pages(&all, Some(1), Some(3)), &all[1..3]);
+        assert_eq!(slice_chapter_pages(&all, None, None), &all[..]);
+        assert_eq!(slice_chapter_pages(&all, Some(3), Some(99)), &all[3..]);
+    }
 }

@@ -153,7 +153,9 @@ pub struct AppSettings {
     pub show_unread_badges: bool,
     pub show_nsfw: bool,
     pub show_online_nsfw: bool,
+    /// KeyboardEvent.code of the NSFW panic key ("none" disables it).
     pub panic_hotkey: String,
+    /// Reader auto-slide / auto-scroll delay in seconds (1-60).
     pub auto_slide_interval_sec: i64,
     pub online_language: String,
     pub app_mode: String,
@@ -173,8 +175,8 @@ impl Default for AppSettings {
             default_fit_mode: "contain".to_string(),
             double_page_offset_cover: true,
             auto_detect_wide_pages: true,
-            webtoon_gap: 6,
-            webtoon_max_width: 900,
+            webtoon_gap: 8,
+            webtoon_max_width: 920,
             preload_count: 3,
             auto_watch_folders: true,
             hide_hud_on_open: false,
@@ -189,7 +191,7 @@ impl Default for AppSettings {
             library_view_mode: "grid".to_string(),
             card_size: "medium".to_string(),
             show_unread_badges: true,
-            show_nsfw: false,
+            show_nsfw: true,
             show_online_nsfw: false,
             panic_hotkey: "Backquote".to_string(),
             auto_slide_interval_sec: 5,
@@ -206,32 +208,64 @@ impl Default for AppSettings {
 #[serde(rename_all = "camelCase")]
 pub struct ScanProgress {
     pub phase: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_name: Option<String>,
     pub current: usize,
     pub total: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
+/// Distinguishes "field absent" (None) from "field present and null" (Some(None)), which the
+/// metadata editor uses to clear year / rating / reading direction / reading mode.
+fn double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// A partial series update. Absent fields are left untouched (and omitted when serialized, matching
+/// the `undefined` fields of the original TypeScript objects).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct SeriesMetadataUpdate {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub sort_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub artist: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub publisher: Option<String>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub year: Option<Option<i64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub synopsis: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub genres: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tags: Option<Vec<String>>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub rating: Option<Option<f64>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub is_favorite: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub is_nsfw: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub nsfw_checked: Option<bool>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub reading_direction: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub reading_mode: Option<Option<String>>,
 }
 
@@ -422,9 +456,13 @@ pub struct OnlineHistoryEntry {
 #[serde(rename_all = "camelCase")]
 pub struct MetadataPreviewResult {
     pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<SeriesMetadataUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
 
@@ -432,10 +470,15 @@ pub struct MetadataPreviewResult {
 #[serde(rename_all = "camelCase")]
 pub struct FetchSeriesMetadataResult {
     pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<SeriesMetadataUpdate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub series: Option<Series>,
 }
 

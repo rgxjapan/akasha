@@ -31,7 +31,7 @@ const GROUPS = [
       ['C', 'Open chapter list drawer'],
       ['S', 'Open reader display settings'],
       ['P', 'Toggle Auto-Slide / Auto-Scroll'],
-      ['`  (or Panic Key)', 'Panic toggle: hide/show NSFW & exit NSFW reader'],
+      ['`  (or Panic Key)', 'Panic toggle: hide NSFW & jump to your last SFW read (press again to restore)'],
       ['?', 'Toggle this shortcuts sheet'],
       ['Esc', 'Close drawer, modal, or reader'],
     ],

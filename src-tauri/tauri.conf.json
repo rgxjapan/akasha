@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Tankō",
-  "version": "5.2.0",
-  "identifier": "com.tanko.reader",
+  "productName": "Akasha",
+  "version": "5.3.0",
+  "identifier": "com.akasha.reader",
   "build": {
     "beforeDevCommand": "npm run dev:renderer",
     "devUrl": "http://localhost:5173",
@@ -14,13 +14,13 @@
     "windows": [
       {
         "label": "main",
-        "title": "Tankō",
+        "title": "Akasha",
         "width": 1380,
-        "height": 880,
-        "minWidth": 1000,
-        "minHeight": 680,
+        "height": 860,
+        "minWidth": 960,
+        "minHeight": 620,
         "decorations": false,
-        "transparent": false,
+        "transparent": true,
         "center": true
       }
     ],
@@ -30,14 +30,16 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis"],
+    "targets": [
+      "nsis"
+    ],
     "icon": [
       "../resources/icon.ico",
       "../resources/icon.png"
     ],
-    "resources": [
-      "../demo-library/**/*"
-    ],
+    "resources": {
+      "../demo-library": "demo-library"
+    },
     "copyright": "Copyright © 2026 rgxjapan (kawaiisenpai)",
     "publisher": "rgxjapan (kawaiisenpai)",
     "windows": {
@@ -47,8 +49,7 @@
       "nsis": {
         "installMode": "currentUser",
         "displayLanguageSelector": false,
-        "installerIcon": "../resources/icon.ico",
-        "headerImage": "../resources/icon.png"
+        "installerIcon": "../resources/icon.ico"
       }
     }
   }

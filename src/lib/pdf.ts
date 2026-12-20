@@ -1,19 +1,18 @@
 import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
 // Bundle legacy worker cleanly via Vite ?url import (includes polyfills for Chromium 136 / Electron 36)
 import pdfWorkerUrl from 'pdfjs-dist/legacy/build/pdf.worker.min.mjs?url';
+import { akashaUrl } from './api';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-const TANKO_BASE =
-  typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
-    ? 'http://tanko.localhost'
-    : 'tanko:/';
+// pdf.js support files are copied to <dist>/pdf-assets by vite.config.ts and served with the app itself.
+const PDF_ASSET_BASE = new URL('./pdf-assets/', document.baseURI).href;
 
 const PDF_ASSET_OPTIONS = {
-  cMapUrl: `${TANKO_BASE}/pdf-assets/cmaps/`,
+  cMapUrl: `${PDF_ASSET_BASE}cmaps/`,
   cMapPacked: true,
-  standardFontDataUrl: `${TANKO_BASE}/pdf-assets/standard_fonts/`,
-  wasmUrl: `${TANKO_BASE}/pdf-assets/wasm/`,
+  standardFontDataUrl: `${PDF_ASSET_BASE}standard_fonts/`,
+  wasmUrl: `${PDF_ASSET_BASE}wasm/`,
   useSystemFonts: true,
 };
 
@@ -81,7 +80,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 async function openPdfWithFallback(chapterId: number): Promise<pdfjsLib.PDFDocumentProxy> {
-  const url = `${TANKO_BASE}/pdf/${chapterId}`;
+  const url = akashaUrl(`pdf/${chapterId}`);
   try {
     // Stream with Range requests first — avoids reading huge PDFs fully into RAM
     const loadingTask = pdfjsLib.getDocument({
