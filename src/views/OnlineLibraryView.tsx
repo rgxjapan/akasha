@@ -12,6 +12,7 @@ export function OnlineLibraryView() {
     searchQuery,
     setAppMode,
     openOnlineSeries,
+    openOnlineContextMenu,
     isOnlineFavorite,
     toggleOnlineFavorite,
     settings,
@@ -257,6 +258,7 @@ export function OnlineLibraryView() {
                 className="series-card"
                 tabIndex={0}
                 onClick={() => openOnlineSeries(item)}
+                onContextMenu={(e) => openOnlineContextMenu(e, item)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();

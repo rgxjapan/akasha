@@ -37,6 +37,12 @@ export interface ContextMenuState {
   series: Series;
 }
 
+export interface OnlineContextMenuState {
+  x: number;
+  y: number;
+  item: OnlineMangaItem;
+}
+
 interface AppContextValue {
   ready: boolean;
   systemInfo: SystemInfo | null;
@@ -141,6 +147,8 @@ interface AppContextValue {
   contextMenu: ContextMenuState | null;
   openContextMenu: (e: React.MouseEvent, series: Series) => void;
   closeContextMenu: () => void;
+  onlineContextMenu: OnlineContextMenuState | null;
+  openOnlineContextMenu: (e: React.MouseEvent, item: OnlineMangaItem) => void;
   editingSeries: Series | null;
   setEditingSeries: (s: Series | null) => void;
   collectionModalSeries: Series | null;
@@ -208,6 +216,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastIdRef = useRef(1);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [onlineContextMenu, setOnlineContextMenu] = useState<OnlineContextMenuState | null>(null);
   const [editingSeries, setEditingSeries] = useState<Series | null>(null);
   const [collectionModalSeries, setCollectionModalSeries] = useState<Series | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
@@ -1099,12 +1108,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const openContextMenu = useCallback((e: React.MouseEvent, target: Series) => {
     e.preventDefault();
     e.stopPropagation();
-    const x = Math.min(e.clientX, window.innerWidth - 228);
-    const y = Math.min(e.clientY, window.innerHeight - 310);
+    const x = Math.min(e.clientX, window.innerWidth - 248);
+    const y = Math.min(e.clientY, window.innerHeight - 340);
+    setOnlineContextMenu(null);
     setContextMenu({ x, y, series: target });
   }, []);
 
-  const closeContextMenu = useCallback(() => setContextMenu(null), []);
+  const openOnlineContextMenu = useCallback((e: React.MouseEvent, item: OnlineMangaItem) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const x = Math.min(e.clientX, window.innerWidth - 248);
+    const y = Math.min(e.clientY, window.innerHeight - 200);
+    setContextMenu(null);
+    setOnlineContextMenu({ x, y, item });
+  }, []);
+
+  const closeContextMenu = useCallback(() => {
+    setContextMenu(null);
+    setOnlineContextMenu(null);
+  }, []);
 
   const isScanning =
     scanProgress !== null && scanProgress.phase !== 'done' && scanProgress.phase !== 'error';
@@ -1359,6 +1381,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         contextMenu,
         openContextMenu,
         closeContextMenu,
+        onlineContextMenu,
+        openOnlineContextMenu,
         editingSeries,
         setEditingSeries,
         collectionModalSeries,

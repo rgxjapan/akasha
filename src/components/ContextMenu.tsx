@@ -19,6 +19,7 @@ import { isSeriesCompleted } from '@/lib/api';
 export function ContextMenu() {
   const {
     contextMenu,
+    onlineContextMenu,
     closeContextMenu,
     openSeries,
     openReader,
@@ -27,12 +28,17 @@ export function ContextMenu() {
     fetchSeriesMetadata,
     setEditingSeries,
     setCollectionModalSeries,
+    openOnlineSeries,
+    isOnlineFavorite,
+    toggleOnlineFavorite,
+    onlineHistory,
+    removeOnlineHistory,
     refreshAll,
     toast,
   } = useApp();
 
   useEffect(() => {
-    if (!contextMenu) return;
+    if (!contextMenu && !onlineContextMenu) return;
     const onDown = () => closeContextMenu();
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeContextMenu();
@@ -43,7 +49,57 @@ export function ContextMenu() {
       window.removeEventListener('click', onDown);
       window.removeEventListener('keydown', onKey);
     };
-  }, [contextMenu, closeContextMenu]);
+  }, [contextMenu, onlineContextMenu, closeContextMenu]);
+
+  if (onlineContextMenu) {
+    const { item } = onlineContextMenu;
+    const isFav = isOnlineFavorite(item.key);
+    const hasHistory = onlineHistory.some((h) => h.itemKey === item.key);
+    return (
+      <div
+        className="context-menu"
+        style={{ left: onlineContextMenu.x, top: onlineContextMenu.y }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <button
+          className="context-menu-item"
+          onClick={() => {
+            closeContextMenu();
+            openOnlineSeries(item);
+          }}
+        >
+          <Info size={14} />
+          <span>Open Series Details</span>
+        </button>
+        <button
+          className="context-menu-item"
+          onClick={() => {
+            closeContextMenu();
+            toggleOnlineFavorite(item);
+          }}
+        >
+          <Heart size={14} fill={isFav ? 'currentColor' : 'none'} />
+          <span>{isFav ? 'Remove from Online Favorites' : 'Add to Online Favorites'}</span>
+        </button>
+        {hasHistory && (
+          <>
+            <div className="context-menu-separator" />
+            <button
+              className="context-menu-item"
+              onClick={async () => {
+                closeContextMenu();
+                await removeOnlineHistory(item.key);
+                toast('Removed from Recently Read & cleared progress', 'success');
+              }}
+            >
+              <XCircle size={14} />
+              <span>Remove from Recently Read</span>
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
 
   if (!contextMenu) return null;
   const s = contextMenu.series;
@@ -145,14 +201,14 @@ export function ContextMenu() {
         {completed ? <RotateCcw size={14} /> : <CheckCircle2 size={14} />}
         <span>{completed ? 'Mark as unread' : 'Mark as completed'}</span>
       </button>
-      {s.lastReadAt != null && (
+      {(s.lastReadAt != null || s.readPages > 0) && (
         <button
           className="context-menu-item"
           onClick={async () => {
             closeContextMenu();
             await window.akasha.clearSeriesReadHistory(s.id);
             await refreshAll();
-            toast('Removed from Recently Read', 'success');
+            toast('Removed from Recently Read & cleared progress', 'success');
           }}
         >
           <XCircle size={14} />

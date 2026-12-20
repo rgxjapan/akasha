@@ -8,6 +8,7 @@ import {
   Heart,
   Loader2,
   Play,
+  RotateCcw,
   Star,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
@@ -21,6 +22,8 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
     openOnlineReader,
     isOnlineFavorite,
     toggleOnlineFavorite,
+    onlineHistory,
+    removeOnlineHistory,
     settings,
     refreshAll,
     toast,
@@ -96,6 +99,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
   }, []);
 
   const item = detail?.item ?? initialItem;
+  const hasOnlineProgress = onlineHistory.some((h) => h.itemKey === item.key);
   const chapterSources = detail?.chapterSources ?? [];
   const activeSourceObj =
     chapterSources.find((s) => s.source === chapterSource) ?? chapterSources[0] ?? null;
@@ -341,6 +345,18 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
               />
               {isOnlineFavorite(item.key) ? 'Favorited' : 'Favorite'}
             </button>
+            {hasOnlineProgress && (
+              <button
+                className="btn btn-secondary"
+                onClick={async () => {
+                  await removeOnlineHistory(item.key);
+                  toast('Removed from Recently Read & cleared progress', 'success');
+                }}
+                title="Remove from Continue Reading Online and clear saved page progress"
+              >
+                <RotateCcw size={14} /> Clear Progress
+              </button>
+            )}
           </div>
         </div>
       </section>

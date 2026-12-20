@@ -228,6 +228,20 @@ export function SeriesDetailView({ seriesId }: { seriesId: number }) {
               <ShieldAlert size={15} />
               {item.isNsfw ? '18+ NSFW' : 'Mark NSFW'}
             </button>
+            {(item.lastReadAt != null || item.readPages > 0) && (
+              <button
+                className="btn btn-secondary"
+                onClick={async () => {
+                  await window.akasha.clearSeriesReadHistory(item.id);
+                  await refreshAll();
+                  toast('Removed from Recently Read & cleared progress', 'success');
+                }}
+                title="Remove from Continue Reading and clear all chapter progress"
+              >
+                <RotateCcw size={15} />
+                Clear Progress
+              </button>
+            )}
             <button
               className="btn btn-secondary"
               onClick={() => setCollectionModalSeries(item)}

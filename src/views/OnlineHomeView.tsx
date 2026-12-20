@@ -17,7 +17,7 @@ import { formatRelativeTime, titleGradient } from '@/lib/api';
 import type { OnlineMangaItem } from '@/lib/types';
 
 function OnlineCard({ item }: { item: OnlineMangaItem }) {
-  const { openOnlineSeries, isOnlineFavorite, toggleOnlineFavorite } = useApp();
+  const { openOnlineSeries, isOnlineFavorite, toggleOnlineFavorite, openOnlineContextMenu } = useApp();
   const [imgFailed, setImgFailed] = useState(false);
   const fav = isOnlineFavorite(item.key);
 
@@ -26,6 +26,7 @@ function OnlineCard({ item }: { item: OnlineMangaItem }) {
       className="series-card"
       tabIndex={0}
       onClick={() => openOnlineSeries(item)}
+      onContextMenu={(e) => openOnlineContextMenu(e, item)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -102,6 +103,7 @@ export function OnlineHomeView() {
     loadOnlineHomeFeeds,
     openOnlineSeries,
     openOnlineReader,
+    openOnlineContextMenu,
     setOnlineRoute,
   } = useApp();
 
@@ -277,6 +279,7 @@ export function OnlineHomeView() {
                 <div
                   key={h.itemKey}
                   className="series-card"
+                  onContextMenu={(e) => openOnlineContextMenu(e, h.manga)}
                   onClick={() =>
                     openOnlineReader(
                       h.manga,

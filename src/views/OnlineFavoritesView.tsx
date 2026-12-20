@@ -8,6 +8,7 @@ export function OnlineFavoritesView() {
   const {
     onlineFavorites,
     openOnlineSeries,
+    openOnlineContextMenu,
     toggleOnlineFavorite,
     setOnlineRoute,
   } = useApp();
@@ -43,6 +44,7 @@ export function OnlineFavoritesView() {
               className="series-card"
               tabIndex={0}
               onClick={() => openOnlineSeries(item)}
+              onContextMenu={(e) => openOnlineContextMenu(e, item)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
