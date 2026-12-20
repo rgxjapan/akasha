@@ -28,6 +28,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
 
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<OnlineMangaDetail | null>(null);
+  const [chapterSource, setChapterSource] = useState<string>('');
   const [langFilter, setLangFilter] = useState<string>('auto');
   const [sortAsc, setSortAsc] = useState(true);
   const [downloading, setDownloading] = useState<Record<string, { cur: number; tot: number }>>({});
@@ -47,6 +48,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
       .then(async (res) => {
         if (!alive) return;
         setDetail(res);
+        setChapterSource(res.activeChapterSource ?? '');
         if (preferredLang === 'all') {
           setLangFilter('all');
         } else if (res.availableLanguages.includes('en')) {
@@ -55,11 +57,15 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
           setLangFilter('all');
         }
         // Check which chapters are already downloaded locally on disk
-        if (res.chapters.length > 0) {
+        const allForCheck =
+          res.chapterSources && res.chapterSources.length > 0
+            ? res.chapterSources.flatMap((s) => s.chapters)
+            : res.chapters;
+        if (allForCheck.length > 0) {
           const savedIds = await window.akasha
             .checkDownloadedOnlineChapters(
               res.item.title,
-              res.chapters.map((c) => ({ id: c.id, chapter: c.chapter, title: c.title }))
+              allForCheck.map((c) => ({ id: c.id, chapter: c.chapter, title: c.title }))
             )
             .catch(() => [] as string[]);
           if (alive && savedIds.length > 0) {
@@ -90,8 +96,13 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
   }, []);
 
   const item = detail?.item ?? initialItem;
-  const allChapters = detail?.chapters ?? [];
-  const availableLanguages = detail?.availableLanguages ?? [];
+  const chapterSources = detail?.chapterSources ?? [];
+  const activeSourceObj =
+    chapterSources.find((s) => s.source === chapterSource) ?? chapterSources[0] ?? null;
+  const allChapters = activeSourceObj ? activeSourceObj.chapters : (detail?.chapters ?? []);
+  const availableLanguages = activeSourceObj
+    ? activeSourceObj.availableLanguages
+    : (detail?.availableLanguages ?? []);
 
   const filteredChapters = useMemo(() => {
     if (langFilter === 'all' || langFilter === 'auto') return allChapters;
@@ -292,6 +303,24 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
           Readable Chapters ({loading ? '...' : filteredChapters.length})
         </h2>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {chapterSources.length > 1 && (
+            <div className="pill-group" role="group" aria-label="Chapter source">
+              {chapterSources.map((src) => (
+                <button
+                  key={src.source}
+                  className={`pill ${src.source === (activeSourceObj?.source ?? '') ? 'active' : ''}`}
+                  onClick={() => {
+                    setChapterSource(src.source);
+                    if (preferredLang === 'all') setLangFilter('all');
+                    else if (src.availableLanguages.includes('en')) setLangFilter('en');
+                    else setLangFilter('all');
+                  }}
+                >
+                  {src.label} ({src.chapters.length})
+                </button>
+              ))}
+            </div>
+          )}
           {availableLanguages.length > 1 && (
             <select
               className="select"

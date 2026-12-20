@@ -530,11 +530,9 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
       } else if (key === 's') {
         setDrawer((d) => (d === 'settings' ? 'none' : 'settings'));
       } else if (key === 'p') {
-        setAutoSlide((v) => {
-          const next = !v;
-          toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
-          return next;
-        });
+        const next = !autoSlide;
+        setAutoSlide(next);
+        toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
       } else if (key === 'h') {
         setHudVisible((v) => !v);
       } else if (e.key === '=' || e.key === '+') {
@@ -565,6 +563,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     handleClose,
     toast,
     setShowShortcuts,
+    autoSlide,
     autoSlideSec,
   ]);
 
@@ -808,13 +807,11 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           <button
             className={`reader-hud-btn ${autoSlide ? 'active' : ''}`}
             style={{ width: 'auto', padding: '0 9px', fontSize: 11.5, fontWeight: 650, gap: 5 }}
-            onClick={() =>
-              setAutoSlide((v) => {
-                const next = !v;
-                toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
-                return next;
-              })
-            }
+            onClick={() => {
+              const next = !autoSlide;
+              setAutoSlide(next);
+              toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
+            }}
             title={`Auto-slide every ${autoSlideSec}s (P)`}
           >
             {autoSlide ? <Pause size={13} /> : <Play size={13} />}

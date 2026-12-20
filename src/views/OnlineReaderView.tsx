@@ -422,11 +422,9 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
       } else if (key === 'c') setDrawer((d) => (d === 'chapters' ? 'none' : 'chapters'));
       else if (key === 's') setDrawer((d) => (d === 'settings' ? 'none' : 'settings'));
       else if (key === 'p') {
-        setAutoSlide((v) => {
-          const next = !v;
-          toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
-          return next;
-        });
+        const next = !autoSlide;
+        setAutoSlide(next);
+        toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
       } else if (e.key === '=' || e.key === '+') {
         setZoom((z) => Math.min(4, +(z + 0.2).toFixed(2)));
       } else if (e.key === '-') {
@@ -438,7 +436,7 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [drawer, handleClose, direction, goPrev, goNext, mode, pages.length, prevChapter, nextChapter, toggleFullscreen, toggleBookmark, toast, autoSlideSec]);
+  }, [drawer, handleClose, direction, goPrev, goNext, mode, pages.length, prevChapter, nextChapter, toggleFullscreen, toggleBookmark, toast, autoSlide, autoSlideSec]);
 
   const handleSaveCbz = async () => {
     if (saving) return;
@@ -665,13 +663,11 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
           <button
             className={`reader-hud-btn ${autoSlide ? 'active' : ''}`}
             style={{ width: 'auto', padding: '0 9px', fontSize: 11.5, fontWeight: 650, gap: 5 }}
-            onClick={() =>
-              setAutoSlide((v) => {
-                const next = !v;
-                toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
-                return next;
-              })
-            }
+            onClick={() => {
+              const next = !autoSlide;
+              setAutoSlide(next);
+              toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
+            }}
             title={`Auto-slide every ${autoSlideSec}s (P)`}
           >
             {autoSlide ? <Pause size={13} /> : <Play size={13} />}

@@ -1427,6 +1427,8 @@ fn online_image_referer(url: &str) -> Option<&'static str> {
         Some("https://comick.dev/")
     } else if host.ends_with("anilist.co") {
         Some("https://anilist.co/")
+    } else if host.ends_with("mangapill.com") || host.ends_with("readdetectiveconan.com") {
+        Some("https://mangapill.com/")
     } else if host.ends_with("weebcentral.com")
         || host.ends_with("compsci88.com")
         || host.ends_with("lastation.us")

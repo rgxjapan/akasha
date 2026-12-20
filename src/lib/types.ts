@@ -234,6 +234,13 @@ export interface OnlineMangaRelation {
   item: OnlineMangaItem;
 }
 
+export interface OnlineChapterSourceOption {
+  source: string;
+  label: string;
+  chapters: OnlineChapter[];
+  availableLanguages: string[];
+}
+
 export interface OnlineMangaDetail {
   item: OnlineMangaItem;
   mangadexId: string | null;
@@ -243,6 +250,8 @@ export interface OnlineMangaDetail {
   recommendations: OnlineMangaItem[];
   relations?: OnlineMangaRelation[];
   sameCreator?: OnlineMangaItem[];
+  chapterSources?: OnlineChapterSourceOption[];
+  activeChapterSource?: string | null;
 }
 
 export interface OnlineBrowseParams {

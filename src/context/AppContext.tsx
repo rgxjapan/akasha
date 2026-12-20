@@ -1116,32 +1116,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       e.stopPropagation();
 
       const currentlyVisible = Boolean(settings?.showNsfw || settings?.showOnlineNsfw);
-      const next = !currentlyVisible;
+      const isReadingLocal = Boolean(activeReaderChapter);
+      const isReadingOnline = Boolean(activeOnlineReader);
+      const activeLocalSeries = activeReaderChapter
+        ? series.find(
+            (s) =>
+              s.latestChapterId === activeReaderChapter.chapterId ||
+              s.resumeChapterId === activeReaderChapter.chapterId ||
+              s.id === selectedSeriesId
+          )
+        : undefined;
+      const isReadingNsfw = Boolean(
+        (isReadingLocal && activeLocalSeries?.isNsfw) ||
+          (isReadingOnline && activeOnlineReader?.manga.isNsfw)
+      );
 
-      // Title of the safe series the panic key switched to, if any.
-      let openedTitle: string | null = null;
-
-      if (!next) {
-        // Close any open NSFW reader or detail view, keeping a reader that is already safe.
-        let safeReaderOpen = false;
-        if (activeReaderChapter) {
-          const activeSeries = series.find((s) =>
-            s.latestChapterId === activeReaderChapter.chapterId ||
-            s.resumeChapterId === activeReaderChapter.chapterId ||
-            s.id === selectedSeriesId
-          );
-          if (!activeSeries || activeSeries.isNsfw) {
-            setActiveReaderChapter(null);
-          } else {
-            safeReaderOpen = true;
-          }
+      if (isReadingNsfw) {
+        // Case A: Reading an NSFW manga -> hide NSFW immediately and jump to last SFW read.
+        let openedTitle: string | null = null;
+        if (isReadingLocal && activeLocalSeries?.isNsfw) {
+          setActiveReaderChapter(null);
         }
-        if (activeOnlineReader) {
-          if (activeOnlineReader.manga.isNsfw) {
-            setActiveOnlineReader(null);
-          } else {
-            safeReaderOpen = true;
-          }
+        if (isReadingOnline && activeOnlineReader?.manga.isNsfw) {
+          setActiveOnlineReader(null);
         }
         if (selectedSeriesId != null) {
           const sel = series.find((s) => s.id === selectedSeriesId);
@@ -1151,42 +1148,55 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           setSelectedOnlineItem(null);
         }
 
-        // Put something innocent on screen: reopen the most recently read SFW title, local or online.
-        if (!safeReaderOpen) {
-          const localPick = series
-            .filter((s) => !s.isNsfw && s.lastReadAt != null && s.resumeChapterId != null)
-            .sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0))[0];
-          const onlinePick = onlineHistoryRaw
-            .filter((h) => !h.isNsfw)
-            .sort((a, b) => b.lastReadAt - a.lastReadAt)[0];
+        const localPick = series
+          .filter((s) => !s.isNsfw && s.lastReadAt != null && s.resumeChapterId != null)
+          .sort((a, b) => (b.lastReadAt ?? 0) - (a.lastReadAt ?? 0))[0];
+        const onlinePick = onlineHistoryRaw
+          .filter((h) => !h.isNsfw)
+          .sort((a, b) => b.lastReadAt - a.lastReadAt)[0];
 
-          if (localPick && (!onlinePick || (localPick.lastReadAt ?? 0) >= onlinePick.lastReadAt)) {
-            setActiveOnlineReader(null);
-            setActiveReaderChapter({
-              chapterId: localPick.resumeChapterId as number,
-              initialPage: localPick.resumePage,
-            });
-            openedTitle = localPick.title;
-          } else if (onlinePick) {
-            setActiveReaderChapter(null);
-            setActiveOnlineReader({
-              manga: onlinePick.manga,
-              chapter: onlinePick.chapter,
-              chapters: onlinePick.chapters,
-              initialPage: onlinePick.pageIndex,
-            });
-            openedTitle = onlinePick.manga.title;
-          }
+        if (localPick && (!onlinePick || (localPick.lastReadAt ?? 0) >= onlinePick.lastReadAt)) {
+          setActiveOnlineReader(null);
+          setActiveReaderChapter({
+            chapterId: localPick.resumeChapterId as number,
+            initialPage: localPick.resumePage,
+          });
+          openedTitle = localPick.title;
+        } else if (onlinePick) {
+          setActiveReaderChapter(null);
+          setActiveOnlineReader({
+            manga: onlinePick.manga,
+            chapter: onlinePick.chapter,
+            chapters: onlinePick.chapters,
+            initialPage: onlinePick.pageIndex,
+          });
+          openedTitle = onlinePick.manga.title;
         }
-      }
 
-      void updateSettings({ showNsfw: next, showOnlineNsfw: next });
-      toast(
-        next
-          ? 'NSFW reading enabled (Panic key)'
-          : openedTitle
+        void updateSettings({ showNsfw: false, showOnlineNsfw: false });
+        toast(
+          openedTitle
             ? `Panic: NSFW hidden · opened ${openedTitle}`
             : 'Panic: NSFW hidden immediately',
+          'success'
+        );
+        return;
+      }
+
+      // Case B (browsing) & Case C (reading normal/SFW): toggle NSFW without switching or disturbing the reader.
+      const next = !currentlyVisible;
+      if (!next && !isReadingLocal && !isReadingOnline) {
+        if (selectedSeriesId != null) {
+          const sel = series.find((s) => s.id === selectedSeriesId);
+          if (sel?.isNsfw) setSelectedSeriesId(null);
+        }
+        if (selectedOnlineItem?.isNsfw) {
+          setSelectedOnlineItem(null);
+        }
+      }
+      void updateSettings({ showNsfw: next, showOnlineNsfw: next });
+      toast(
+        next ? 'NSFW content enabled (Panic key)' : 'NSFW content hidden (Panic key)',
         next ? 'info' : 'success'
       );
     };

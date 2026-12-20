@@ -1,8 +1,8 @@
 //! Online discovery (AniList) and reading (MangaDex). A faithful port of v1 electron/online.ts.
 
 use crate::models::{
-    OnlineBrowseParams, OnlineBrowseResult, OnlineChapter, OnlineMangaDetail, OnlineMangaItem, OnlineMangaRelation,
-    OnlineReaderPage, OnlineReaderPayload,
+    OnlineBrowseParams, OnlineBrowseResult, OnlineChapter, OnlineChapterSourceOption, OnlineMangaDetail,
+    OnlineMangaItem, OnlineMangaRelation, OnlineReaderPage, OnlineReaderPayload,
 };
 use crate::util::{
     akasha_url, anilist_rating, get_json, get_text, leading_float, object_strings, post_json, strip_html,
@@ -23,6 +23,7 @@ const MANGADEX_API: &str = "https://api.mangadex.org";
 const ANILIST_API: &str = "https://graphql.anilist.co";
 const COMICK_API: &str = "https://api.comick.dev";
 const WEEBCENTRAL_BASE: &str = "https://weebcentral.com";
+const MANGAPILL_BASE: &str = "https://mangapill.com";
 const NHENTAI_API: &str = "https://nhentai.net/api/v2";
 const TIMEOUT_MS: u64 = 12_000;
 const RETRIES: u32 = 2;
@@ -64,6 +65,9 @@ pub fn is_allowed_online_image_url(raw_url: &str) -> bool {
         || host.ends_with(".nhentai.net")
         || host == "weebcentral.com"
         || host.ends_with(".weebcentral.com")
+        || host == "mangapill.com"
+        || host.ends_with(".mangapill.com")
+        || host.ends_with(".readdetectiveconan.com")
         || host.ends_with(".compsci88.com")
         || host.ends_with(".lastation.us")
         || host.ends_with(".planeptune.us")
@@ -1577,9 +1581,239 @@ pub async fn browse_online(http: &Client, params: &OnlineBrowseParams) -> Online
         "mangadex" => browse_mangadex(http, params).await,
         "comick" => browse_comick(http, params).await,
         "weebcentral" => browse_weebcentral(http, params).await,
+        "mangapill" => browse_mangapill(http, params).await,
         "nhentai" => browse_nhentai(http, params).await,
         _ => browse_anilist(http, params).await,
     }
+}
+
+// ==================== MANGAPILL (English aggregator fallback) ====================
+
+static RE_MP_TITLE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"<div class="[^"]*font-black[^"]*"[^>]*>([^<]+)</div>"#).unwrap());
+static RE_MP_IMG: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"data-src="(https://[^"]+)""#).unwrap());
+static RE_MP_CHAPTER: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r#"href="/chapters/([^"]+)"[^>]*>([^<]+)</a>"#).unwrap());
+
+fn parse_mangapill_search(html: &str) -> Vec<(String, String, Option<String>)> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for block in html.split("href=\"/manga/").skip(1) {
+        let Some(end_q) = block.find('"') else { continue };
+        let mp_path = block[..end_q].to_string();
+        if !seen.insert(mp_path.clone()) {
+            continue;
+        }
+        let slug_title = mp_path.split('/').nth(1).unwrap_or("").replace('-', " ");
+        let title = RE_MP_TITLE
+            .captures(block)
+            .map(|c| strip_html(&c[1]))
+            .filter(|s| !s.is_empty())
+            .unwrap_or(slug_title);
+        let cover = RE_MP_IMG.captures(block).map(|c| c[1].to_string());
+        out.push((mp_path, title, cover));
+    }
+    out
+}
+
+async fn browse_mangapill(http: &Client, params: &OnlineBrowseParams) -> OnlineBrowseResult {
+    let page = params.page.unwrap_or(1).max(1);
+    if page > 1 {
+        return OnlineBrowseResult { items: Vec::new(), page, has_next_page: false };
+    }
+    let query = params.query.as_deref().map(str::trim).unwrap_or("");
+    let url = if query.is_empty() {
+        format!("{MANGAPILL_BASE}/mangas/new")
+    } else {
+        with_query(&format!("{MANGAPILL_BASE}/search"), &[("q", query.to_string())])
+    };
+    let html = get_text(http, &url, TIMEOUT_MS, RETRIES).await.unwrap_or_default();
+    let items = parse_mangapill_search(&html)
+        .into_iter()
+        .take(24)
+        .map(|(mp_path, title, cover)| OnlineMangaItem {
+            key: format!("mp:{mp_path}"),
+            source: "mangapill".to_string(),
+            anilist_id: None,
+            mangadex_id: None,
+            source_id: Some(mp_path),
+            title,
+            alt_titles: Vec::new(),
+            cover_url: proxy_online_image_url(cover.as_deref()),
+            banner_url: proxy_online_image_url(cover.as_deref()),
+            synopsis: String::new(),
+            author: String::new(),
+            artist: String::new(),
+            year: None,
+            status: "unknown".to_string(),
+            rating: None,
+            popularity: None,
+            genres: Vec::new(),
+            tags: Vec::new(),
+            is_nsfw: false,
+            format_label: "Manga".to_string(),
+        })
+        .collect();
+    OnlineBrowseResult { items, page, has_next_page: false }
+}
+
+fn parse_mangapill_chapters_html(mp_path: &str, html: &str) -> (Vec<OnlineChapter>, Vec<String>) {
+    let mut chapters = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for cap in RE_MP_CHAPTER.captures_iter(html) {
+        let ch_path = cap[1].to_string();
+        if !seen.insert(ch_path.clone()) {
+            continue;
+        }
+        let label = strip_html(&cap[2]);
+        let num = label
+            .split_whitespace()
+            .find_map(|w| leading_float(w).map(|_| w.to_string()));
+        chapters.push(OnlineChapter {
+            id: format!("mp:{ch_path}"),
+            manga_id: format!("mp:{mp_path}"),
+            title: if num.is_some() { String::new() } else { label },
+            chapter: num,
+            volume: None,
+            language: "en".to_string(),
+            pages: 0,
+            scanlation_group: "MangaPill".to_string(),
+            published_at: None,
+        });
+    }
+    chapters.reverse();
+    chapters.sort_by(|a, b| {
+        let na = a.chapter.as_deref().and_then(leading_float);
+        let nb = b.chapter.as_deref().and_then(leading_float);
+        match (na, nb) {
+            (Some(x), Some(y)) => x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal),
+            _ => std::cmp::Ordering::Equal,
+        }
+    });
+    let langs = if chapters.is_empty() { Vec::new() } else { vec!["en".to_string()] };
+    (chapters, langs)
+}
+
+async fn fetch_mangapill_chapters(http: &Client, mp_path: &str) -> (Vec<OnlineChapter>, Vec<String>) {
+    if mp_path.is_empty() {
+        return (Vec::new(), Vec::new());
+    }
+    let html = get_text(http, &format!("{MANGAPILL_BASE}/manga/{mp_path}"), TIMEOUT_MS, RETRIES)
+        .await
+        .unwrap_or_default();
+    parse_mangapill_chapters_html(mp_path, &html)
+}
+
+async fn match_mangapill_chapters(http: &Client, title: &str) -> Option<(Vec<OnlineChapter>, Vec<String>)> {
+    let url = with_query(&format!("{MANGAPILL_BASE}/search"), &[("q", title.trim().to_string())]);
+    let html = get_text(http, &url, TIMEOUT_MS, RETRIES).await?;
+    let best = parse_mangapill_search(&html)
+        .into_iter()
+        .max_by(|a, b| {
+            title_similarity(title, &a.1)
+                .partial_cmp(&title_similarity(title, &b.1))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })?;
+    if title_similarity(title, &best.1) < 0.72 {
+        return None;
+    }
+    let (chapters, langs) = fetch_mangapill_chapters(http, &best.0).await;
+    if chapters.is_empty() { None } else { Some((chapters, langs)) }
+}
+
+async fn fetch_mangapill_chapter_pages(http: &Client, ch_path: &str) -> Vec<OnlinePageRef> {
+    let Some(html) = get_text(http, &format!("{MANGAPILL_BASE}/chapters/{ch_path}"), TIMEOUT_MS, RETRIES).await else {
+        return Vec::new();
+    };
+    let urls = unique_in_order(RE_MP_IMG.captures_iter(&html).map(|c| c[1].to_string()));
+    urls.into_iter()
+        .enumerate()
+        .map(|(index, raw_url)| {
+            let name = raw_url.rsplit('/').next().unwrap_or("page.jpg").split('?').next().unwrap_or("page.jpg").to_string();
+            let url = proxy_online_image_url(Some(&raw_url)).unwrap_or_else(|| raw_url.clone());
+            OnlinePageRef { index, name, raw_url, url }
+        })
+        .collect()
+}
+
+async fn resolve_multi_chapter_sources(
+    http: &Client,
+    title: &str,
+    mangadex_id: Option<&str>,
+    include_nsfw: bool,
+) -> (Vec<OnlineChapter>, Vec<String>, Vec<OnlineChapterSourceOption>, Option<String>) {
+    let (md_res, wc_res, mp_res) = tokio::join!(
+        async {
+            match mangadex_id {
+                Some(id) => fetch_online_chapters(http, id, include_nsfw).await,
+                None => (Vec::new(), Vec::new()),
+            }
+        },
+        match_weebcentral_chapters(http, title),
+        match_mangapill_chapters(http, title),
+    );
+
+    let mut options: Vec<OnlineChapterSourceOption> = Vec::new();
+    if !md_res.0.is_empty() {
+        options.push(OnlineChapterSourceOption {
+            source: "mangadex".into(),
+            label: "MangaDex".into(),
+            chapters: md_res.0,
+            available_languages: md_res.1,
+        });
+    }
+    if let Some((chapters, langs)) = wc_res {
+        if !chapters.is_empty() {
+            options.push(OnlineChapterSourceOption {
+                source: "weebcentral".into(),
+                label: "WeebCentral".into(),
+                chapters,
+                available_languages: langs,
+            });
+        }
+    }
+    if let Some((chapters, langs)) = mp_res {
+        if !chapters.is_empty() {
+            options.push(OnlineChapterSourceOption {
+                source: "mangapill".into(),
+                label: "MangaPill".into(),
+                chapters,
+                available_languages: langs,
+            });
+        }
+    }
+
+    if options.is_empty() {
+        return (Vec::new(), Vec::new(), Vec::new(), None);
+    }
+
+    let en_count = |opt: &OnlineChapterSourceOption| -> usize {
+        opt.chapters.iter().filter(|c| c.language == "en").count()
+    };
+    let best_idx = options
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, opt)| {
+            let en = en_count(opt);
+            // On ties, prefer MangaDex (2) > WeebCentral (1) > MangaPill (0)
+            let prio = match opt.source.as_str() {
+                "mangadex" => 2usize,
+                "weebcentral" => 1,
+                _ => 0,
+            };
+            (en, opt.chapters.len(), prio)
+        })
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+
+    let best = &options[best_idx];
+    (
+        best.chapters.clone(),
+        best.available_languages.clone(),
+        options.clone(),
+        Some(best.source.clone()),
+    )
 }
 
 pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, include_nsfw: bool) -> OnlineMangaDetail {
@@ -1587,6 +1821,9 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
     let mut recommendations: Vec<OnlineMangaItem> = Vec::new();
     let mut relations: Vec<OnlineMangaRelation> = Vec::new();
     let mut mangadex_id: Option<String> = item.mangadex_id.clone().filter(|s| !s.is_empty());
+
+    let mut chapter_sources: Vec<OnlineChapterSourceOption> = Vec::new();
+    let mut active_chapter_source: Option<String> = None;
 
     let (chapters, available_languages, source_url) = match item.source.as_str() {
         "anilist" => {
@@ -1602,16 +1839,10 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
                 titles.extend(resolved.alt_titles.iter().cloned());
                 mangadex_id = match_mangadex_by_title(http, &titles, include_nsfw).await;
             }
-            let (mut chapters, mut available_languages) = match &mangadex_id {
-                Some(id) => fetch_online_chapters(http, id, include_nsfw).await,
-                None => (Vec::new(), Vec::new()),
-            };
-            if chapters.is_empty() {
-                if let Some((wc_chapters, wc_langs)) = match_weebcentral_chapters(http, &resolved.title).await {
-                    chapters = wc_chapters;
-                    available_languages = wc_langs;
-                }
-            }
+            let (chapters, available_languages, opts, active_src) =
+                resolve_multi_chapter_sources(http, &resolved.title, mangadex_id.as_deref(), include_nsfw).await;
+            chapter_sources = opts;
+            active_chapter_source = active_src;
             let source_url = resolved.anilist_id.map(|id| format!("https://anilist.co/manga/{id}"));
             (chapters, available_languages, source_url)
         }
@@ -1635,16 +1866,10 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
                 titles.extend(resolved.alt_titles.iter().cloned());
                 mangadex_id = match_mangadex_by_title(http, &titles, include_nsfw).await;
             }
-            let (mut chapters, mut available_languages) = match &mangadex_id {
-                Some(id) => fetch_online_chapters(http, id, include_nsfw).await,
-                None => (Vec::new(), Vec::new()),
-            };
-            if chapters.is_empty() {
-                if let Some((wc_chapters, wc_langs)) = match_weebcentral_chapters(http, &resolved.title).await {
-                    chapters = wc_chapters;
-                    available_languages = wc_langs;
-                }
-            }
+            let (chapters, available_languages, opts, active_src) =
+                resolve_multi_chapter_sources(http, &resolved.title, mangadex_id.as_deref(), include_nsfw).await;
+            chapter_sources = opts;
+            active_chapter_source = active_src;
             let source_url = if !slug.is_empty() { Some(format!("https://comick.dev/comic/{slug}")) } else { None };
             (chapters, available_languages, source_url)
         }
@@ -1687,10 +1912,10 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
                     resolved = mapped;
                 }
             }
-            let (chapters, available_languages) = match &mangadex_id {
-                Some(id) => fetch_online_chapters(http, id, include_nsfw).await,
-                None => (Vec::new(), Vec::new()),
-            };
+            let (chapters, available_languages, opts, active_src) =
+                resolve_multi_chapter_sources(http, &resolved.title, mangadex_id.as_deref(), include_nsfw).await;
+            chapter_sources = opts;
+            active_chapter_source = active_src;
             let source_url = mangadex_id.as_ref().map(|id| format!("https://mangadex.org/title/{id}"));
             (chapters, available_languages, source_url)
         }
@@ -1731,6 +1956,8 @@ pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, inc
         recommendations,
         relations,
         same_creator,
+        chapter_sources,
+        active_chapter_source,
     }
 }
 
@@ -1746,6 +1973,9 @@ pub struct OnlinePageRef {
 pub async fn fetch_online_chapter_pages(http: &Client, chapter_id: &str, prefer_data_saver: bool) -> Vec<OnlinePageRef> {
     if let Some(wc_ch_id) = chapter_id.strip_prefix("wc:") {
         return fetch_weebcentral_chapter_pages(http, wc_ch_id).await;
+    }
+    if let Some(mp_ch_path) = chapter_id.strip_prefix("mp:") {
+        return fetch_mangapill_chapter_pages(http, mp_ch_path).await;
     }
     if let Some(nh_id) = chapter_id.strip_prefix("nh:") {
         return fetch_nhentai_chapter_pages(http, nh_id).await;
