@@ -129,9 +129,20 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
     return `${vol}${num}${ch.title ? ` — ${ch.title}` : ''}`;
   };
 
-  const mangadexUrl = detail?.mangadexId
-    ? `https://mangadex.org/title/${detail.mangadexId}`
-    : null;
+  const sourceLabel =
+    item.source === 'anilist'
+      ? 'AniList'
+      : item.source === 'comick'
+        ? 'ComicK'
+        : item.source === 'weebcentral'
+          ? 'WeebCentral'
+          : item.source === 'nhentai'
+            ? 'nhentai'
+            : 'MangaDex';
+
+  const externalUrl =
+    detail?.sourceUrl ??
+    (detail?.mangadexId ? `https://mangadex.org/title/${detail.mangadexId}` : null);
 
   return (
     <div className="view-container">
@@ -173,7 +184,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
               <span className="badge badge-dark">{item.status}</span>
             )}
             <span className="badge badge-dark">
-              <Globe size={10} /> {item.source === 'anilist' ? 'AniList' : 'MangaDex'}
+              <Globe size={10} /> {sourceLabel}
             </span>
             {item.isNsfw && <span className="badge badge-nsfw">18+</span>}
             {item.rating != null && (
@@ -252,12 +263,12 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
                   ? 'Loading...'
                   : 'No Direct Chapters'}
             </button>
-            {mangadexUrl && (
+            {externalUrl && (
               <button
                 className="btn btn-secondary"
-                onClick={() => window.akasha.openExternal(mangadexUrl)}
+                onClick={() => window.akasha.openExternal(externalUrl)}
               >
-                <ExternalLink size={14} /> Open on MangaDex
+                <ExternalLink size={14} /> Open on {sourceLabel}
               </button>
             )}
             <button
@@ -308,19 +319,19 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
       {loading ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '24px 0', color: 'var(--text-secondary)' }}>
           <Loader2 size={18} className="spin" color="var(--accent)" />
-          <span>Matching on MangaDex & loading readable chapters...</span>
+          <span>Loading readable chapters...</span>
         </div>
       ) : filteredChapters.length === 0 ? (
         <div className="settings-card" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
           <span className="settings-card-desc">
-            No directly readable chapters are hosted on MangaDex for this title (licensed/external-link chapters are skipped automatically).
+            No directly readable chapters were found for this title (licensed/external-link chapters are skipped automatically).
           </span>
-          {mangadexUrl && (
+          {externalUrl && (
             <button
               className="btn btn-secondary btn-sm"
-              onClick={() => window.akasha.openExternal(mangadexUrl)}
+              onClick={() => window.akasha.openExternal(externalUrl)}
             >
-              <ExternalLink size={13} /> Check on MangaDex
+              <ExternalLink size={13} /> Check on {sourceLabel}
             </button>
           )}
         </div>

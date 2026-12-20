@@ -332,6 +332,8 @@ pub struct OnlineMangaItem {
     pub source: String,
     pub anilist_id: Option<i64>,
     pub mangadex_id: Option<String>,
+    #[serde(default)]
+    pub source_id: Option<String>,
     pub title: String,
     pub alt_titles: Vec<String>,
     pub cover_url: Option<String>,
@@ -368,6 +370,8 @@ pub struct OnlineChapter {
 pub struct OnlineMangaDetail {
     pub item: OnlineMangaItem,
     pub mangadex_id: Option<String>,
+    #[serde(default)]
+    pub source_url: Option<String>,
     pub chapters: Vec<OnlineChapter>,
     pub available_languages: Vec<String>,
     pub recommendations: Vec<OnlineMangaItem>,

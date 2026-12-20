@@ -98,7 +98,13 @@ export function OnlineLibraryView() {
           <p className="page-subtitle">
             {source === 'anilist'
               ? 'Discovery & rankings via AniList · English prioritized with fallback to all readable languages'
-              : 'Direct catalog via MangaDex · English prioritized with fallback to all readable languages'}
+              : source === 'comick'
+                ? 'Discovery & rankings via ComicK · Chapters matched via MangaDex & WeebCentral'
+                : source === 'weebcentral'
+                  ? 'Direct catalog & official English chapters via WeebCentral'
+                  : source === 'nhentai'
+                    ? '18+ doujinshi & gallery catalog via nhentai'
+                    : 'Direct catalog via MangaDex · English prioritized with fallback to all readable languages'}
           </p>
         </div>
 
@@ -121,18 +127,23 @@ export function OnlineLibraryView() {
       {/* Source & sort controls */}
       <div className="filter-bar">
         <div className="pill-group">
-          <button
-            className={`pill ${source === 'anilist' ? 'active' : ''}`}
-            onClick={() => setSource('anilist')}
-          >
-            AniList Discover
-          </button>
-          <button
-            className={`pill ${source === 'mangadex' ? 'active' : ''}`}
-            onClick={() => setSource('mangadex')}
-          >
-            MangaDex Catalog
-          </button>
+          {(
+            [
+              ['anilist', 'AniList Discover'],
+              ['mangadex', 'MangaDex Catalog'],
+              ['comick', 'ComicK'],
+              ['weebcentral', 'WeebCentral'],
+              ['nhentai', 'nhentai'],
+            ] as const
+          ).map(([val, label]) => (
+            <button
+              key={val}
+              className={`pill ${source === val ? 'active' : ''}`}
+              onClick={() => setSource(val)}
+            >
+              {label}
+            </button>
+          ))}
         </div>
 
         <div className="pill-group">
@@ -185,17 +196,29 @@ export function OnlineLibraryView() {
         >
           <Loader2 size={26} className="spin" color="var(--accent)" />
           <span style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>
-            Loading {source === 'anilist' ? 'AniList' : 'MangaDex'}...
+            Loading{' '}
+            {source === 'anilist'
+              ? 'AniList'
+              : source === 'comick'
+                ? 'ComicK'
+                : source === 'weebcentral'
+                  ? 'WeebCentral'
+                  : source === 'nhentai'
+                    ? 'nhentai'
+                    : 'MangaDex'}
+            ...
           </span>
         </div>
       ) : items.length === 0 ? (
         <EmptyState
           icon={<Globe size={28} />}
-          title="No online results"
+          title={source === 'nhentai' && !includeNsfw ? 'NSFW filter is enabled' : 'No online results'}
           description={
-            debouncedQuery
-              ? `No matches found for "${debouncedQuery}". Try switching between AniList and MangaDex.`
-              : 'Could not retrieve titles right now. Check your internet connection or switch sources.'
+            source === 'nhentai' && !includeNsfw
+              ? 'nhentai contains 18+ content. Toggle "NSFW: Off" in the top-right to browse nhentai.'
+              : debouncedQuery
+                ? `No matches found for "${debouncedQuery}". Try switching sources.`
+                : 'Could not retrieve titles right now. Check your internet connection or switch sources.'
           }
           action={
             <button className="btn btn-secondary" onClick={() => fetchPage(1, false)}>

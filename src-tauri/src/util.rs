@@ -8,6 +8,8 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 pub const USER_AGENT: &str = "AkashaReader/1.0";
+pub const BROWSER_USER_AGENT: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 /// URL of a route on the app's internal "akasha" protocol. WebView2 (Windows) and Android expose
 /// custom schemes as http://<scheme>.localhost/, other webviews as <scheme>://localhost/.
@@ -141,6 +143,36 @@ pub async fn get_json(http: &Client, url: &str, timeout_ms: u64, retries: u32) -
 /// POST a JSON body and parse a JSON response; same failure handling as get_json.
 pub async fn post_json(http: &Client, url: &str, body: &Value, timeout_ms: u64, retries: u32) -> Option<Value> {
     fetch_json_inner(http, url, Body::Post(body), timeout_ms, retries).await
+}
+
+/// GET HTML/text with a browser-like User-Agent and retries; None on any failure.
+pub async fn get_text(http: &Client, url: &str, timeout_ms: u64, retries: u32) -> Option<String> {
+    for attempt in 0..=retries {
+        let req = http
+            .get(url)
+            .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header(reqwest::header::USER_AGENT, BROWSER_USER_AGENT)
+            .timeout(Duration::from_millis(timeout_ms));
+
+        match req.send().await {
+            Ok(res) => {
+                if res.status().as_u16() == 429 && attempt < retries {
+                    tokio::time::sleep(Duration::from_millis(700 * (attempt as u64 + 1))).await;
+                    continue;
+                }
+                if !res.status().is_success() {
+                    return None;
+                }
+                if let Ok(text) = res.text().await {
+                    return Some(text);
+                }
+            }
+            Err(_) if attempt == retries => return None,
+            Err(_) => {}
+        }
+        tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
+    }
+    None
 }
 
 /// Builds "base?k=v&k=v" with percent-encoded keys and values.

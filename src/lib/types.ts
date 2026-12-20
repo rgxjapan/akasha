@@ -191,7 +191,7 @@ export interface LibraryStats {
   dbSizeBytes: number;
 }
 
-export type OnlineSource = 'anilist' | 'mangadex';
+export type OnlineSource = 'anilist' | 'mangadex' | 'comick' | 'weebcentral' | 'nhentai';
 export type OnlineFeedSort = 'trending' | 'popular' | 'top_rated' | 'latest';
 
 export interface OnlineMangaItem {
@@ -199,6 +199,7 @@ export interface OnlineMangaItem {
   source: OnlineSource;
   anilistId?: number;
   mangadexId?: string;
+  sourceId?: string;
   title: string;
   altTitles: string[];
   coverUrl: string | null;
@@ -231,6 +232,7 @@ export interface OnlineChapter {
 export interface OnlineMangaDetail {
   item: OnlineMangaItem;
   mangadexId: string | null;
+  sourceUrl?: string | null;
   chapters: OnlineChapter[];
   availableLanguages: string[];
   recommendations: OnlineMangaItem[];

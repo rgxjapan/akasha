@@ -24,7 +24,7 @@ use crate::online::{
     is_allowed_online_image_url, open_online_chapter_payload, ChapterRef, ANILIST_GENRES,
 };
 use crate::scanner::{scan_all, scan_library};
-use crate::util::{akasha_url, USER_AGENT};
+use crate::util::{akasha_url, BROWSER_USER_AGENT, USER_AGENT};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -1327,7 +1327,7 @@ async fn handle_protocol_request(app: AppHandle, request: tauri::http::Request<V
             let fetched = state
                 .http
                 .get(&target)
-                .header(header::USER_AGENT, USER_AGENT)
+                .header(header::USER_AGENT, BROWSER_USER_AGENT)
                 .timeout(Duration::from_secs(15))
                 .send()
                 .await;
