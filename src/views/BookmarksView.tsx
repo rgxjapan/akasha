@@ -103,7 +103,7 @@ export function BookmarksView() {
                     }}
                     onClick={async (e) => {
                       e.stopPropagation();
-                      await window.tanko.removeBookmark(bm.id);
+                      await window.akasha.removeBookmark(bm.id);
                       await refreshAll();
                       toast('Bookmark removed', 'info');
                     }}

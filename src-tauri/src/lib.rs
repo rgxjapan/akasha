@@ -1,3 +1,6 @@
+//! Akasha — Tauri command layer. Each command mirrors an IPC handler of the v1 Electron main
+//! process (electron/main.ts) so the original React UI runs unchanged on a Rust backend.
+
 pub mod archive;
 pub mod cache;
 pub mod db;
@@ -6,34 +9,69 @@ pub mod models;
 pub mod nsfw;
 pub mod online;
 pub mod scanner;
+#[cfg(test)]
+mod tests;
+pub mod util;
 
-use crate::archive::{clear_archive_caches, get_mime_type, list_chapter_pages, read_chapter_page};
-use crate::cache::CacheManager;
-use crate::db::TankoDb;
-use crate::metadata::fetch_online_metadata;
+use crate::archive::{get_mime_type, is_image_name, list_chapter_pages, read_chapter_page, slice_chapter_pages};
+use crate::cache::{now_ms, CacheManager};
+use crate::db::AkashaDb;
+use crate::metadata::{fetch_compound_gallery_parts, fetch_online_metadata, is_code_only_title, CompoundGalleryPart};
 use crate::models::*;
-use crate::nsfw::detect_nsfw;
+use crate::nsfw::{detect_nsfw, NsfwCheckInput};
 use crate::online::{
-    browse_online, download_online_chapter_to_cbz, fetch_online_manga_detail,
-    get_downloaded_online_chapter_ids, is_allowed_online_image_url, open_online_chapter_payload,
-    ANILIST_GENRES,
+    browse_online, download_online_chapter_to_cbz, fetch_online_manga_detail, get_downloaded_online_chapter_ids,
+    is_allowed_online_image_url, open_online_chapter_payload, ChapterRef, ANILIST_GENRES,
 };
-use crate::scanner::{scan_all_libraries_sync, scan_library_sync};
+use crate::scanner::{scan_all, scan_library};
+use crate::util::{akasha_url, USER_AGENT};
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::http::{header, Response, StatusCode};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 
+const WATCH_DEBOUNCE: Duration = Duration::from_millis(1800);
+const DEFAULT_ACCENT: &str = "#3B82F6";
+
 pub struct AppState {
-    pub db: Arc<TankoDb>,
+    pub db: Arc<AkashaDb>,
     pub cache: CacheManager,
     pub http: reqwest::Client,
     pub app_data_dir: PathBuf,
-    pub downloads_dir: PathBuf,
     pub watchers: Mutex<Vec<RecommendedWatcher>>,
+}
+
+type CmdResult<T> = Result<T, String>;
+
+// ==================== HELPERS ====================
+
+fn emit_library_changed(app: &AppHandle) {
+    let _ = app.emit("library:changed", ());
+}
+
+/// Progress callback that forwards scan progress to the UI ("Scanning x / y" pill).
+fn scan_progress_emitter(app: &AppHandle) -> impl Fn(ScanProgress) + Send + Sync + 'static {
+    let app = app.clone();
+    move |progress| {
+        let _ = app.emit("scan:progress", progress);
+    }
+}
+
+fn silent_progress(_progress: ScanProgress) {}
+
+/// Runs blocking work (disk scans, archive reads, image resizing) off the async runtime.
+async fn blocking<T, F>(f: F) -> CmdResult<T>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
 
 fn get_demo_library_path(app: &AppHandle) -> Option<String> {
@@ -42,106 +80,220 @@ fn get_demo_library_path(app: &AppHandle) -> Option<String> {
         candidates.push(res_dir.join("demo-library"));
         candidates.push(res_dir.join("_up_").join("demo-library"));
     }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("demo-library"));
+        }
+    }
     if let Ok(cwd) = std::env::current_dir() {
         candidates.push(cwd.join("demo-library"));
-        if let Some(p) = cwd.parent() {
-            candidates.push(p.join("demo-library"));
+        if let Some(parent) = cwd.parent() {
+            candidates.push(parent.join("demo-library"));
         }
     }
-    for c in candidates {
-        if c.exists() {
-            return Some(c.to_string_lossy().to_string());
-        }
+    candidates.into_iter().find(|c| c.is_dir()).map(|c| c.to_string_lossy().to_string())
+}
+
+fn downloads_root(app: &AppHandle, state: &AppState) -> PathBuf {
+    app.path()
+        .download_dir()
+        .unwrap_or_else(|_| state.app_data_dir.join("downloads"))
+        .join("Akasha Downloads")
+}
+
+fn same_path(a: &str, b: &str) -> bool {
+    let (na, nb) = (db::normalize_folder_path(a), db::normalize_folder_path(b));
+    if cfg!(windows) {
+        na.eq_ignore_ascii_case(&nb)
+    } else {
+        na == nb
     }
+}
+
+// ---------- System theme / accent ----------
+
+#[cfg(target_os = "windows")]
+fn windows_accent_hex() -> Option<String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let key = RegKey::predef(HKEY_CURRENT_USER).open_subkey("Software\\Microsoft\\Windows\\DWM").ok()?;
+    // AccentColor is stored as 0xAABBGGRR.
+    let abgr: u32 = key.get_value("AccentColor").ok()?;
+    Some(format!("#{:02X}{:02X}{:02X}", abgr & 0xff, (abgr >> 8) & 0xff, (abgr >> 16) & 0xff))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn windows_accent_hex() -> Option<String> {
     None
 }
 
-fn resolve_is_dark(theme: &str) -> bool {
+fn system_accent_hex() -> String {
+    windows_accent_hex().unwrap_or_else(|| DEFAULT_ACCENT.to_string())
+}
+
+#[cfg(target_os = "windows")]
+fn system_prefers_dark(_window: Option<&WebviewWindow>) -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    // Read the OS preference itself: window.theme() reflects any theme we forced on the window.
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+        .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme"))
+        .map(|light| light == 0)
+        .unwrap_or(true)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn system_prefers_dark(window: Option<&WebviewWindow>) -> bool {
+    window.and_then(|w| w.theme().ok()).map(|t| t == tauri::Theme::Dark).unwrap_or(true)
+}
+
+fn resolve_is_dark(theme: &str, window: Option<&WebviewWindow>) -> bool {
     match theme {
         "dark" => true,
         "light" => false,
-        _ => true,
+        _ => system_prefers_dark(window),
     }
 }
 
-fn apply_windows_mica(window: &WebviewWindow, is_dark: bool) {
+/// Mirrors Electron's nativeTheme.themeSource: pins the window (and prefers-color-scheme) to the
+/// chosen theme, or follows the OS for "system".
+fn apply_theme_source(window: &WebviewWindow, theme: &str) {
+    let forced = match theme {
+        "dark" => Some(tauri::Theme::Dark),
+        "light" => Some(tauri::Theme::Light),
+        _ => None,
+    };
+    let _ = window.set_theme(forced);
+}
+
+fn apply_window_material(window: &WebviewWindow, is_dark: bool) {
     #[cfg(target_os = "windows")]
     {
-        let _ = window_vibrancy::clear_mica(window);
         let _ = window_vibrancy::apply_mica(window, Some(is_dark));
     }
     #[cfg(not(target_os = "windows"))]
     let _ = (window, is_dark);
 }
 
+// ---------- Folder watching ----------
+
+/// Watches every library folder and rescans once changes have settled (trailing debounce, so a
+/// large copy triggers a single scan after it finishes).
 fn setup_folder_watchers(app: &AppHandle, state: &AppState) {
     if let Ok(mut guard) = state.watchers.lock() {
-        guard.clear();
+        guard.clear(); // dropping the watchers drops their senders, which ends the old debounce thread
     }
-    let settings = state.db.get_settings();
-    if !settings.auto_watch_folders {
+    if !state.db.get_settings().auto_watch_folders {
         return;
     }
 
-    let libs = state.db.get_libraries();
+    let (tx, rx) = mpsc::channel::<()>();
     let mut new_watchers = Vec::new();
-    let last_trigger = Arc::new(Mutex::new(std::time::Instant::now() - Duration::from_secs(10)));
-
-    for lib in libs {
-        let p = PathBuf::from(&lib.path);
-        if !p.exists() {
+    for lib in state.db.get_libraries() {
+        let path = PathBuf::from(&lib.path);
+        if !path.exists() {
             continue;
         }
-        let app_clone = app.clone();
-        let db_clone = Arc::clone(&state.db);
-        let cache_clone = state.cache.clone();
-        let trigger_clone = Arc::clone(&last_trigger);
-
-        if let Ok(mut watcher) = notify::recommended_watcher(move |res: Result<Event, notify::Error>| {
-            if let Ok(ev) = res {
-                if ev.paths.iter().any(|p| {
-                    p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|s| s.starts_with('.'))
-                }) {
-                    return;
-                }
-                if let Ok(mut t) = trigger_clone.lock() {
-                    if t.elapsed() < Duration::from_secs(3) {
-                        return;
-                    }
-                    *t = std::time::Instant::now();
-                }
-                if !scanner::is_scanning() {
-                    let a = app_clone.clone();
-                    let d = Arc::clone(&db_clone);
-                    let c = cache_clone.clone();
-                    std::thread::spawn(move || {
-                        scan_all_libraries_sync(&a, &d, &c, false);
-                    });
-                }
+        let tx = tx.clone();
+        let handler = move |res: Result<Event, notify::Error>| {
+            let Ok(event) = res else { return };
+            if matches!(event.kind, notify::EventKind::Access(_)) {
+                return;
             }
-        }) {
-            if watcher.watch(&p, RecursiveMode::Recursive).is_ok() {
+            let hidden_only = !event.paths.is_empty()
+                && event.paths.iter().all(|p| {
+                    p.file_name().and_then(|n| n.to_str()).is_some_and(|name| name.starts_with('.'))
+                });
+            if !hidden_only {
+                let _ = tx.send(());
+            }
+        };
+        if let Ok(mut watcher) = notify::recommended_watcher(handler) {
+            if watcher.watch(&path, RecursiveMode::Recursive).is_ok() {
                 new_watchers.push(watcher);
             }
         }
     }
+    drop(tx);
+    if new_watchers.is_empty() {
+        return;
+    }
+
+    let app_for_thread = app.clone();
+    let db = Arc::clone(&state.db);
+    let cache = state.cache.clone();
+    std::thread::spawn(move || {
+        while rx.recv().is_ok() {
+            // Keep absorbing events until the folder has been quiet for the debounce window.
+            loop {
+                match rx.recv_timeout(WATCH_DEBOUNCE) {
+                    Ok(()) => continue,
+                    Err(mpsc::RecvTimeoutError::Timeout) => break,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                }
+            }
+            if !scanner::is_scanning() {
+                let progress = scan_progress_emitter(&app_for_thread);
+                if scan_all(&db, &cache, false, &progress) {
+                    emit_library_changed(&app_for_thread);
+                }
+            }
+        }
+    });
 
     if let Ok(mut guard) = state.watchers.lock() {
         *guard = new_watchers;
     }
 }
 
-// ==================== SYSTEM & WINDOW COMMANDS ====================
+// ---------- Opening things in the OS shell ----------
+
+fn open_in_shell(target: &str) {
+    #[cfg(target_os = "windows")]
+    {
+        // rundll32 receives the target verbatim: no cmd.exe parsing of '&' and no console flash.
+        let _ = std::process::Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", target]).spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(target).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+    }
+}
+
+fn reveal_in_file_manager(target: &Path) {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        // explorer needs /select,"<path>" as one raw argument; std's quoting would break it.
+        let _ = std::process::Command::new("explorer.exe")
+            .raw_arg(format!("/select,\"{}\"", target.to_string_lossy()))
+            .spawn();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg("-R").arg(target).spawn();
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(parent) = target.parent() {
+            let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
+        }
+    }
+}
+
+// ==================== SYSTEM & WINDOW ====================
 
 #[tauri::command]
-fn system_get_info(app: AppHandle, state: State<'_, AppState>) -> SystemInfo {
-    let settings = state.db.get_settings();
+fn system_get_info(app: AppHandle, window: WebviewWindow) -> SystemInfo {
     let demo_path = get_demo_library_path(&app);
     SystemInfo {
-        is_dark: resolve_is_dark(&settings.theme),
-        accent_color: settings.accent_color,
+        is_dark: system_prefers_dark(Some(&window)),
+        accent_color: system_accent_hex(),
         platform: "win32".to_string(),
         app_version: app.package_info().version.to_string(),
         demo_library_available: demo_path.is_some(),
@@ -151,13 +303,12 @@ fn system_get_info(app: AppHandle, state: State<'_, AppState>) -> SystemInfo {
 
 #[tauri::command]
 fn window_set_title_bar_theme(window: WebviewWindow, is_dark: bool) {
-    apply_windows_mica(&window, is_dark);
+    apply_window_material(&window, is_dark);
 }
 
 #[tauri::command]
 fn window_toggle_fullscreen(window: WebviewWindow) -> bool {
-    let cur = window.is_fullscreen().unwrap_or(false);
-    let next = !cur;
+    let next = !window.is_fullscreen().unwrap_or(false);
     let _ = window.set_fullscreen(next);
     let _ = window.emit("window:fullscreenChanged", next);
     next
@@ -175,8 +326,7 @@ fn window_minimize(window: WebviewWindow) {
 
 #[tauri::command]
 fn window_toggle_maximize(window: WebviewWindow) -> bool {
-    let is_max = window.is_maximized().unwrap_or(false);
-    if is_max {
+    if window.is_maximized().unwrap_or(false) {
         let _ = window.unmaximize();
         false
     } else {
@@ -192,30 +342,24 @@ fn window_close(window: WebviewWindow) {
 
 #[tauri::command]
 fn shell_reveal(target_path: String) {
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{target_path}"))
-            .spawn();
+    let path = Path::new(&target_path);
+    if path.exists() {
+        reveal_in_file_manager(path);
     }
 }
 
 #[tauri::command]
 fn shell_open_external(url: String) {
     if url.starts_with("https://") || url.starts_with("http://") {
-        #[cfg(target_os = "windows")]
-        {
-            let _ = std::process::Command::new("cmd")
-                .args(["/C", "start", "", &url])
-                .spawn();
-        }
+        open_in_shell(&url);
     }
 }
 
 #[tauri::command]
 async fn dialog_pick_folder() -> Option<String> {
-    tokio::task::spawn_blocking(|| {
+    blocking(|| {
         rfd::FileDialog::new()
+            .set_title("Select Manga / Comics Library Folder")
             .pick_folder()
             .map(|p| p.to_string_lossy().to_string())
     })
@@ -226,9 +370,10 @@ async fn dialog_pick_folder() -> Option<String> {
 
 #[tauri::command]
 async fn dialog_pick_image_file() -> Option<String> {
-    tokio::task::spawn_blocking(|| {
+    blocking(|| {
         rfd::FileDialog::new()
-            .add_filter("Images", &["png", "jpg", "jpeg", "webp", "avif", "bmp"])
+            .set_title("Choose Custom Cover Image")
+            .add_filter("Images", &["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp"])
             .pick_file()
             .map(|p| p.to_string_lossy().to_string())
     })
@@ -246,10 +391,17 @@ fn settings_get(state: State<'_, AppState>) -> AppSettings {
 
 #[tauri::command]
 fn settings_update(app: AppHandle, window: WebviewWindow, state: State<'_, AppState>, patch: Value) -> AppSettings {
-    let next = state.db.update_settings(patch);
-    apply_windows_mica(&window, resolve_is_dark(&next.theme));
-    setup_folder_watchers(&app, &state);
-    next
+    let touches = |key: &str| patch.get(key).is_some();
+    let (watch_changed, theme_changed) = (touches("autoWatchFolders"), touches("theme"));
+    let updated = state.db.update_settings(patch);
+    if watch_changed {
+        setup_folder_watchers(&app, &state);
+    }
+    if theme_changed {
+        apply_theme_source(&window, &updated.theme);
+        apply_window_material(&window, resolve_is_dark(&updated.theme, Some(&window)));
+    }
+    updated
 }
 
 // ==================== LIBRARIES ====================
@@ -259,121 +411,107 @@ fn libraries_list(state: State<'_, AppState>) -> Vec<LibraryFolder> {
     state.db.get_libraries()
 }
 
-#[tauri::command]
-async fn libraries_add(
-    app: AppHandle,
-    state: State<'_, AppState>,
+/// Adds (or re-uses) a library, scans it with progress + done/error events, and returns the fresh row.
+async fn add_and_scan_library(
+    app: &AppHandle,
+    state: &AppState,
     folder_path: String,
     name: Option<String>,
-) -> Result<LibraryFolder, String> {
-    let lib = state.db.add_library(&folder_path, name.as_deref(), false)?;
-    setup_folder_watchers(&app, &state);
-    let db = Arc::clone(&state.db);
-    let cache = state.cache.clone();
-    let lib_c = lib.clone();
-    let app_c = app.clone();
-    tokio::task::spawn_blocking(move || {
-        scan_library_sync(&app_c, &db, &cache, &lib_c, false);
-        let _ = app_c.emit("library:changed", ());
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    Ok(lib)
+    is_demo: bool,
+) -> CmdResult<LibraryFolder> {
+    let lib = state.db.add_library(&folder_path, name.as_deref(), is_demo)?;
+    let (db, cache, lib_for_scan) = (Arc::clone(&state.db), state.cache.clone(), lib.clone());
+    let progress = scan_progress_emitter(app);
+    blocking(move || scan_library(&db, &cache, &lib_for_scan, false, true, &progress)).await??;
+    setup_folder_watchers(app, state);
+    emit_library_changed(app);
+    Ok(state.db.get_libraries().into_iter().find(|l| l.id == lib.id).unwrap_or(lib))
+}
+
+#[tauri::command]
+async fn libraries_add(app: AppHandle, state: State<'_, AppState>, folder_path: String, name: Option<String>) -> CmdResult<LibraryFolder> {
+    add_and_scan_library(&app, &state, folder_path, name, false).await
 }
 
 #[tauri::command]
 fn libraries_remove(app: AppHandle, state: State<'_, AppState>, id: i64) {
     state.db.remove_library(id);
     setup_folder_watchers(&app, &state);
-    let _ = app.emit("library:changed", ());
+    emit_library_changed(&app);
 }
 
 #[tauri::command]
-async fn libraries_scan_all(app: AppHandle, state: State<'_, AppState>, force_covers: Option<bool>) -> Result<(), String> {
-    let db = Arc::clone(&state.db);
-    let cache = state.cache.clone();
+async fn libraries_scan_all(app: AppHandle, state: State<'_, AppState>, force_covers: Option<bool>) -> CmdResult<()> {
+    let (db, cache) = (Arc::clone(&state.db), state.cache.clone());
+    let progress = scan_progress_emitter(&app);
     let force = force_covers.unwrap_or(false);
-    let _ = tokio::task::spawn_blocking(move || {
-        scan_all_libraries_sync(&app, &db, &cache, force);
-    })
-    .await;
+    blocking(move || scan_all(&db, &cache, force, &progress)).await?;
+    emit_library_changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-async fn libraries_scan_one(app: AppHandle, state: State<'_, AppState>, id: i64, force_covers: Option<bool>) -> Result<(), String> {
-    let libs = state.db.get_libraries();
-    if let Some(lib) = libs.into_iter().find(|l| l.id == id) {
-        let db = Arc::clone(&state.db);
-        let cache = state.cache.clone();
-        let force = force_covers.unwrap_or(false);
-        let _ = tokio::task::spawn_blocking(move || {
-            scan_library_sync(&app, &db, &cache, &lib, force);
-            let _ = app.emit("library:changed", ());
-        })
-        .await;
-    }
+async fn libraries_scan_one(app: AppHandle, state: State<'_, AppState>, id: i64, force_covers: Option<bool>) -> CmdResult<()> {
+    let Some(lib) = state.db.get_libraries().into_iter().find(|l| l.id == id) else {
+        return Ok(());
+    };
+    let (db, cache) = (Arc::clone(&state.db), state.cache.clone());
+    let progress = scan_progress_emitter(&app);
+    let force = force_covers.unwrap_or(false);
+    blocking(move || scan_library(&db, &cache, &lib, force, true, &progress)).await??;
+    emit_library_changed(&app);
     Ok(())
 }
 
 #[tauri::command]
-async fn libraries_add_demo(app: AppHandle, state: State<'_, AppState>) -> Result<Option<LibraryFolder>, String> {
+async fn libraries_add_demo(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<LibraryFolder>> {
     let Some(demo_path) = get_demo_library_path(&app) else {
         return Ok(None);
     };
-    let lib = match state.db.add_library(&demo_path, Some("Demo Showcase"), true) {
-        Ok(l) => l,
-        Err(_) => return Ok(None),
-    };
-    let db = Arc::clone(&state.db);
-    let cache = state.cache.clone();
-    let lib_c = lib.clone();
-    let app_c = app.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        scan_library_sync(&app_c, &db, &cache, &lib_c, false);
-        let _ = app_c.emit("library:changed", ());
-    })
-    .await;
-    Ok(Some(lib))
+    add_and_scan_library(&app, &state, demo_path, Some("Demo Showcase".to_string()), true).await.map(Some)
 }
 
 #[tauri::command]
 fn libraries_remove_demo(app: AppHandle, state: State<'_, AppState>) {
-    state.db.remove_demo_library();
-    let _ = app.emit("library:changed", ());
+    for lib in state.db.get_libraries().into_iter().filter(|l| l.is_demo) {
+        state.db.remove_library(lib.id);
+    }
+    setup_folder_watchers(&app, &state);
+    emit_library_changed(&app);
 }
 
 #[tauri::command]
-async fn libraries_import_dropped_paths(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    paths: Vec<String>,
-) -> Result<Value, String> {
+async fn libraries_import_dropped_paths(app: AppHandle, state: State<'_, AppState>, paths: Vec<String>) -> CmdResult<Value> {
     let mut added = 0i64;
-    for p in paths {
-        let path = PathBuf::from(&p);
-        let folder = if path.is_dir() {
-            Some(path)
+    for raw in paths {
+        let path = PathBuf::from(&raw);
+        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        let folder = if meta.is_dir() {
+            path
         } else {
-            path.parent().map(Path::to_path_buf)
-        };
-        if let Some(dir) = folder {
-            if state.db.add_library(&dir.to_string_lossy(), None, false).is_ok() {
-                added += 1;
+            match path.parent() {
+                Some(parent) => parent.to_path_buf(),
+                None => continue,
             }
+        };
+        let folder_str = folder.to_string_lossy().to_string();
+        if state.db.get_libraries().iter().any(|l| same_path(&l.path, &folder_str)) {
+            continue;
+        }
+        let name = folder.file_name().map(|n| n.to_string_lossy().to_string());
+        if matches!(state.db.add_library_ex(&folder_str, name.as_deref(), false), Ok((_, true))) {
+            added += 1;
         }
     }
-    if added > 0 {
-        setup_folder_watchers(&app, &state);
-        let db = Arc::clone(&state.db);
-        let cache = state.cache.clone();
-        let app_c = app.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            scan_all_libraries_sync(&app_c, &db, &cache, false);
-        })
-        .await;
+    if added == 0 {
+        return Ok(json!({ "addedLibraries": 0, "scanned": false }));
     }
-    Ok(json!({ "addedLibraries": added, "scanned": added > 0 }))
+    let (db, cache) = (Arc::clone(&state.db), state.cache.clone());
+    let progress = scan_progress_emitter(&app);
+    blocking(move || scan_all(&db, &cache, false, &progress)).await?;
+    setup_folder_watchers(&app, &state);
+    emit_library_changed(&app);
+    Ok(json!({ "addedLibraries": added, "scanned": true }))
 }
 
 // ==================== SERIES ====================
@@ -389,50 +527,71 @@ fn series_get(state: State<'_, AppState>, id: i64) -> Option<Series> {
 }
 
 #[tauri::command]
-fn series_update_metadata(state: State<'_, AppState>, id: i64, patch: SeriesMetadataUpdate) -> Option<Series> {
-    state.db.update_series_metadata(id, &patch)
+fn series_update_metadata(app: AppHandle, state: State<'_, AppState>, id: i64, patch: SeriesMetadataUpdate) -> Option<Series> {
+    let updated = state.db.update_series_metadata(id, &patch);
+    emit_library_changed(&app);
+    updated
 }
 
 #[tauri::command]
-fn series_toggle_favorite(state: State<'_, AppState>, id: i64) -> Option<Series> {
-    state.db.toggle_favorite(id)
+fn series_toggle_favorite(app: AppHandle, state: State<'_, AppState>, id: i64) -> Option<Series> {
+    let updated = state.db.toggle_favorite(id);
+    emit_library_changed(&app);
+    updated
 }
 
 #[tauri::command]
-fn series_toggle_nsfw(state: State<'_, AppState>, id: i64) -> Option<Series> {
-    state.db.toggle_nsfw(id)
+fn series_toggle_nsfw(app: AppHandle, state: State<'_, AppState>, id: i64) -> Option<Series> {
+    let updated = state.db.toggle_nsfw(id);
+    emit_library_changed(&app);
+    updated
 }
 
+/// Keyword scan over every series that is not flagged yet. Only ever sets the flag, never clears it.
 #[tauri::command]
-fn nsfw_auto_scan(state: State<'_, AppState>) -> Value {
+fn nsfw_auto_scan(app: AppHandle, state: State<'_, AppState>) -> Value {
+    let libraries: HashMap<i64, LibraryFolder> = state.db.get_libraries().into_iter().map(|l| (l.id, l)).collect();
     let all = state.db.get_all_series();
-    let mut scanned = 0usize;
     let mut flagged = 0usize;
-    for s in all {
-        scanned += 1;
-        let ch_titles: Vec<String> = state
-            .db
-            .get_chapters_by_series(s.id)
-            .into_iter()
-            .map(|c| c.title)
-            .collect();
-        let is_nsfw = detect_nsfw(&s.title, &s.path, &s.genres, &s.tags, &s.synopsis, &ch_titles);
-        if is_nsfw {
+    for s in &all {
+        if s.is_nsfw {
+            continue;
+        }
+        let chapters = state.db.get_chapters_by_series(s.id);
+        let chapter_titles: Vec<String> = chapters.iter().map(|c| c.title.clone()).collect();
+        let chapter_paths: Vec<String> = chapters.iter().map(|c| c.path.clone()).collect();
+        let hit = detect_nsfw(&NsfwCheckInput {
+            title: Some(&s.title),
+            series_path: Some(&s.path),
+            library_name: libraries.get(&s.library_id).map(|l| l.name.as_str()),
+            chapter_titles: &chapter_titles,
+            chapter_paths: &chapter_paths,
+            genres: &s.genres,
+            tags: &s.tags,
+            publisher: Some(&s.publisher),
+            age_rating: None,
+            web: None,
+            synopsis: Some(&s.synopsis),
+        });
+        if hit {
+            state.db.set_series_nsfw(s.id, true, true);
             flagged += 1;
         }
-        state.db.set_series_nsfw_result(s.id, is_nsfw);
     }
-    json!({ "scanned": scanned, "flagged": flagged })
+    if flagged > 0 {
+        emit_library_changed(&app);
+    }
+    json!({ "scanned": all.len(), "flagged": flagged })
 }
 
 #[tauri::command]
 fn nsfw_set_result(state: State<'_, AppState>, series_id: i64, is_nsfw: bool) {
-    state.db.set_series_nsfw_result(series_id, is_nsfw);
+    state.db.set_series_nsfw(series_id, is_nsfw, true);
 }
 
 #[tauri::command]
 fn nsfw_mark_checked(state: State<'_, AppState>, series_id: i64) {
-    state.db.mark_series_nsfw_checked(series_id);
+    state.db.set_series_nsfw_checked(series_id, true);
 }
 
 #[tauri::command]
@@ -446,41 +605,114 @@ async fn metadata_preview(
     query_title: String,
     file_path: Option<String>,
     is_nsfw: Option<bool>,
-) -> Result<MetadataPreviewResult, String> {
+) -> CmdResult<MetadataPreviewResult> {
     Ok(fetch_online_metadata(&state.http, &query_title, file_path.as_deref(), is_nsfw.unwrap_or(false)).await)
+}
+
+/// Builds the patch applied after an online lookup: without force only empty fields are filled,
+/// so ComicInfo data and manual edits are never overwritten.
+fn merge_fetched_metadata(series: &Series, incoming: &SeriesMetadataUpdate, force: bool) -> SeriesMetadataUpdate {
+    let mut patch = SeriesMetadataUpdate::default();
+    let filled = |v: &Option<String>| v.clone().filter(|s| !s.is_empty());
+
+    // Rename pure code / number titles (e.g. "313521" -> the real title)
+    if let Some(title) = filled(&incoming.title) {
+        if force || is_code_only_title(&series.title) {
+            patch.title = Some(title);
+        }
+    }
+    if let Some(v) = filled(&incoming.author).filter(|_| force || series.author.is_empty()) {
+        patch.author = Some(v);
+    }
+    if let Some(v) = filled(&incoming.artist).filter(|_| force || series.artist.is_empty()) {
+        patch.artist = Some(v);
+    }
+    if let Some(v) = filled(&incoming.publisher).filter(|_| force || series.publisher.is_empty()) {
+        patch.publisher = Some(v);
+    }
+    if let Some(Some(year)) = incoming.year {
+        if force || series.year.is_none() {
+            patch.year = Some(Some(year));
+        }
+    }
+    if let Some(status) = filled(&incoming.status).filter(|s| s != "unknown") {
+        if force || series.status == "unknown" {
+            patch.status = Some(status);
+        }
+    }
+    if let Some(v) = filled(&incoming.synopsis).filter(|_| force || series.synopsis.is_empty()) {
+        patch.synopsis = Some(v);
+    }
+    if let Some(Some(rating)) = incoming.rating {
+        if force || series.rating.is_none() {
+            patch.rating = Some(Some(rating));
+        }
+    }
+    if let Some(genres) = incoming.genres.as_ref().filter(|g| !g.is_empty()) {
+        if force || series.genres.is_empty() {
+            patch.genres = Some(genres.clone());
+        }
+    }
+    if let Some(tags) = incoming.tags.as_ref().filter(|t| !t.is_empty()) {
+        if force || series.tags.is_empty() {
+            patch.tags = Some(tags.clone());
+        }
+    }
+    if let Some(Some(direction)) = incoming.reading_direction.as_ref() {
+        if !direction.is_empty() && (force || series.reading_direction.is_none()) {
+            patch.reading_direction = Some(Some(direction.clone()));
+        }
+    }
+    if incoming.is_nsfw == Some(true) {
+        patch.is_nsfw = Some(true);
+    }
+    patch
+}
+
+fn patch_is_empty(patch: &SeriesMetadataUpdate) -> bool {
+    serde_json::to_value(patch).ok().and_then(|v| v.as_object().map(|o| o.is_empty())).unwrap_or(true)
 }
 
 #[tauri::command]
 async fn metadata_fetch_for_series(
+    app: AppHandle,
     state: State<'_, AppState>,
     series_id: i64,
-    _force: Option<bool>,
-    _silent: Option<bool>,
-) -> Result<FetchSeriesMetadataResult, String> {
-    let Some(s) = state.db.get_series_by_id(series_id) else {
+    force: Option<bool>,
+    silent: Option<bool>,
+) -> CmdResult<FetchSeriesMetadataResult> {
+    let (force, silent) = (force.unwrap_or(false), silent.unwrap_or(false));
+    let Some(series) = state.db.get_series_by_id(series_id) else {
         return Ok(FetchSeriesMetadataResult {
             ok: false,
             source: None,
             matched_title: None,
             metadata: None,
-            message: Some("Series not found".to_string()),
+            message: Some("Series not found.".to_string()),
             series: None,
         });
     };
-    let preview = fetch_online_metadata(&state.http, &s.title, Some(&s.path), s.is_nsfw).await;
-    state.db.mark_series_metadata_fetched(series_id);
-    let updated = if let Some(ref meta) = preview.metadata {
-        state.db.update_series_metadata(series_id, meta)
-    } else {
-        Some(s)
-    };
+    let result = fetch_online_metadata(&state.http, &series.title, Some(&series.path), series.is_nsfw).await;
+    state.db.set_series_metadata_fetched(series_id, true);
+
+    let mut updated_series = None;
+    if let (true, Some(incoming)) = (result.ok, result.metadata.as_ref()) {
+        let patch = merge_fetched_metadata(&series, incoming, force);
+        if !patch_is_empty(&patch) {
+            state.db.update_series_metadata(series_id, &patch);
+            if !silent {
+                emit_library_changed(&app);
+            }
+        }
+        updated_series = state.db.get_series_by_id(series_id);
+    }
     Ok(FetchSeriesMetadataResult {
-        ok: preview.ok,
-        source: preview.source,
-        matched_title: preview.matched_title,
-        metadata: preview.metadata,
-        message: preview.message,
-        series: updated,
+        ok: result.ok,
+        source: result.source,
+        matched_title: result.matched_title,
+        metadata: result.metadata,
+        message: result.message,
+        series: updated_series,
     })
 }
 
@@ -499,77 +731,122 @@ fn series_reset_missing_chapters_checked(state: State<'_, AppState>) {
     state.db.reset_missing_chapters_checked();
 }
 
-#[tauri::command]
-fn series_set_cover_from_file(state: State<'_, AppState>, series_id: i64, image_path: String) -> Option<String> {
-    let saved = state.cache.copy_custom_cover(series_id, Path::new(&image_path))?;
-    state.db.update_series_cover(series_id, Some(&saved), true);
-    Some(saved)
+fn custom_cover_key(series_id: i64) -> String {
+    format!("custom-series:{series_id}:{}", now_ms())
 }
 
 #[tauri::command]
-fn series_set_cover_from_chapter_page(
+async fn series_set_cover_from_file(app: AppHandle, state: State<'_, AppState>, series_id: i64, image_path: String) -> CmdResult<Option<String>> {
+    let cache = state.cache.clone();
+    let saved = blocking(move || {
+        let data = std::fs::read(&image_path).ok()?;
+        cache.save_cover_from_buffer(&custom_cover_key(series_id), &data, 520)
+    })
+    .await?;
+    if let Some(path) = &saved {
+        state.db.update_series_cover(series_id, Some(path), true);
+        emit_library_changed(&app);
+    }
+    Ok(saved)
+}
+
+/// Reads page_index of a chapter, relative to the chapter's own page range (virtual chapters).
+fn read_chapter_page_at(chapter: &Chapter, page_index: usize) -> Option<(String, Vec<u8>)> {
+    if chapter.format == "pdf" {
+        return None;
+    }
+    let info = list_chapter_pages(&chapter.format, &chapter.path);
+    let name = slice_chapter_pages(&info.pages, chapter.page_start, chapter.page_end).get(page_index)?.clone();
+    let bytes = read_chapter_page(&chapter.format, &chapter.path, &name)?;
+    Some((name, bytes))
+}
+
+#[tauri::command]
+async fn series_set_cover_from_chapter_page(
+    app: AppHandle,
     state: State<'_, AppState>,
     series_id: i64,
     chapter_id: i64,
     page_index: usize,
-) -> Option<String> {
-    let ch = state.db.get_chapter_by_id(chapter_id)?;
-    let info = list_chapter_pages(&ch.format, &ch.path);
-    let page_name = info.pages.get(page_index)?;
-    let bytes = read_chapter_page(&ch.format, &ch.path, page_name)?;
-    let saved = state.cache.save_cover_bytes(&format!("series-{series_id}-custom"), &bytes)?;
-    state.db.update_series_cover(series_id, Some(&saved), true);
-    Some(saved)
+) -> CmdResult<Option<String>> {
+    let Some(chapter) = state.db.get_chapter_by_id(chapter_id) else {
+        return Ok(None);
+    };
+    let cache = state.cache.clone();
+    let saved = blocking(move || {
+        let (_, bytes) = read_chapter_page_at(&chapter, page_index)?;
+        cache.save_cover_from_buffer(&custom_cover_key(series_id), &bytes, 520)
+    })
+    .await?;
+    if let Some(path) = &saved {
+        state.db.update_series_cover(series_id, Some(path), true);
+        emit_library_changed(&app);
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
-fn series_set_cover_from_data_url(
+async fn series_set_cover_from_data_url(
+    app: AppHandle,
     state: State<'_, AppState>,
     series_id: i64,
     data_url: String,
     custom: Option<bool>,
-    _silent: Option<bool>,
-) -> Option<String> {
-    let is_custom = custom.unwrap_or(false);
-    let key = if is_custom {
-        format!("series-{series_id}-custom-{}", cache::now_ms())
-    } else {
-        format!("series-{series_id}")
+    silent: Option<bool>,
+) -> CmdResult<Option<String>> {
+    let (custom, silent) = (custom.unwrap_or(false), silent.unwrap_or(false));
+    let Some(series) = state.db.get_series_by_id(series_id) else {
+        return Ok(None);
     };
-    let saved = state.cache.save_data_url_cover(&key, &data_url)?;
-    state.db.update_series_cover(series_id, Some(&saved), is_custom);
-    Some(saved)
-}
-
-#[tauri::command]
-fn series_reset_cover(state: State<'_, AppState>, series_id: i64) -> Option<String> {
-    let chs = state.db.get_chapters_by_series(series_id);
-    for ch in chs {
-        if ch.format == "pdf" {
-            continue;
-        }
-        let info = list_chapter_pages(&ch.format, &ch.path);
-        if let Some(first) = info.pages.first() {
-            if let Some(bytes) = read_chapter_page(&ch.format, &ch.path, first) {
-                if let Some(saved) = state.cache.save_cover_bytes(&format!("series-{series_id}"), &bytes) {
-                    state.db.update_series_cover(series_id, Some(&saved), false);
-                    return Some(saved);
-                }
-            }
+    // An automatic (PDF first page) cover must never replace one the user picked.
+    if !custom && series.custom_cover {
+        return Ok(series.cover_path);
+    }
+    let key = if custom { custom_cover_key(series_id) } else { format!("series-pdf:{}", series.path) };
+    let cache = state.cache.clone();
+    let saved = blocking(move || cache.save_cover_from_data_url(&key, &data_url)).await?;
+    if let Some(path) = &saved {
+        state.db.update_series_cover(series_id, Some(path), custom);
+        if !silent {
+            emit_library_changed(&app);
         }
     }
-    state.db.update_series_cover(series_id, None, false);
-    None
+    Ok(saved)
 }
 
 #[tauri::command]
-fn series_mark_read(state: State<'_, AppState>, series_id: i64, is_completed: bool) {
+async fn series_reset_cover(app: AppHandle, state: State<'_, AppState>, series_id: i64) -> CmdResult<Option<String>> {
+    let Some(first) = state.db.get_chapters_by_series(series_id).into_iter().next() else {
+        return Ok(None);
+    };
+    if first.format == "pdf" {
+        state.db.update_series_cover(series_id, first.cover_path.as_deref(), false);
+        emit_library_changed(&app);
+        return Ok(first.cover_path);
+    }
+    let cache = state.cache.clone();
+    let saved = blocking(move || {
+        let info = list_chapter_pages(&first.format, &first.path);
+        let bytes = read_chapter_page(&first.format, &first.path, info.pages.first()?)?;
+        cache.save_cover_from_buffer(&format!("chapter:{}", first.path), &bytes, 520)
+    })
+    .await?;
+    if let Some(path) = &saved {
+        state.db.update_series_cover(series_id, Some(path), false);
+        emit_library_changed(&app);
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
+fn series_mark_read(app: AppHandle, state: State<'_, AppState>, series_id: i64, is_completed: bool) {
     state.db.mark_series_read(series_id, is_completed);
+    emit_library_changed(&app);
 }
 
 #[tauri::command]
 fn series_cover_exists(file_path: Option<String>) -> bool {
-    file_path.is_some_and(|p| Path::new(&p).exists())
+    file_path.is_some_and(|p| !p.is_empty() && Path::new(&p).exists())
 }
 
 // ==================== CHAPTERS & READER ====================
@@ -581,17 +858,17 @@ fn chapters_by_series(state: State<'_, AppState>, series_id: i64) -> Vec<Chapter
 
 #[tauri::command]
 fn chapters_split_pdf(state: State<'_, AppState>, parent_chapter_id: i64, splits: Vec<SplitInput>) -> Vec<Chapter> {
-    state.db.split_chapter(parent_chapter_id, &splits)
+    state.db.replace_chapter_with_splits(parent_chapter_id, &splits)
 }
 
 #[tauri::command]
 fn chapters_split_generic(state: State<'_, AppState>, parent_chapter_id: i64, splits: Vec<SplitInput>) -> Vec<Chapter> {
-    state.db.split_chapter(parent_chapter_id, &splits)
+    state.db.replace_chapter_with_splits(parent_chapter_id, &splits)
 }
 
 #[tauri::command]
-fn chapters_get_compound_parts(_title_or_path: String) -> Option<Value> {
-    None
+async fn chapters_get_compound_parts(state: State<'_, AppState>, title_or_path: String) -> CmdResult<Option<Vec<CompoundGalleryPart>>> {
+    Ok(fetch_compound_gallery_parts(&state.http, &title_or_path).await)
 }
 
 #[tauri::command]
@@ -600,74 +877,71 @@ fn chapters_update_page_count(state: State<'_, AppState>, chapter_id: i64, page_
 }
 
 #[tauri::command]
-fn chapters_update_cover_from_data_url(state: State<'_, AppState>, chapter_id: i64, data_url: String) -> Option<String> {
-    let saved = state.cache.save_data_url_cover(&format!("chapter-{chapter_id}"), &data_url)?;
-    state.db.update_chapter_cover(chapter_id, Some(&saved));
-    Some(saved)
+async fn chapters_update_cover_from_data_url(state: State<'_, AppState>, chapter_id: i64, data_url: String) -> CmdResult<Option<String>> {
+    let Some(chapter) = state.db.get_chapter_by_id(chapter_id) else {
+        return Ok(None);
+    };
+    let cache = state.cache.clone();
+    let saved = blocking(move || cache.save_cover_from_data_url(&format!("chapter:{}", chapter.path), &data_url)).await?;
+    if let Some(path) = &saved {
+        state.db.update_chapter_cover(chapter_id, Some(path));
+    }
+    Ok(saved)
 }
 
 #[tauri::command]
-fn chapters_mark_read(state: State<'_, AppState>, chapter_id: i64, is_completed: bool) {
+fn chapters_mark_read(app: AppHandle, state: State<'_, AppState>, chapter_id: i64, is_completed: bool) {
     state.db.mark_chapter_read(chapter_id, is_completed);
+    emit_library_changed(&app);
 }
 
-#[tauri::command]
-fn reader_open_chapter(state: State<'_, AppState>, chapter_id: i64) -> Option<ReaderStatePayload> {
-    let chapter = state.db.get_chapter_by_id(chapter_id)?;
-    let series = state.db.get_series_by_id(chapter.series_id)?;
-    let chapters = state.db.get_chapters_by_series(series.id);
-    let bookmarks = state.db.get_bookmarks(Some(series.id));
+/// Everything the reader needs for one chapter. Page URLs index into the chapter's own page range.
+fn build_reader_payload(db: &AkashaDb, chapter_id: i64) -> Option<ReaderStatePayload> {
+    let mut chapter = db.get_chapter_by_id(chapter_id)?;
+    let series = db.get_series_by_id(chapter.series_id)?;
+    let chapters = db.get_chapters_by_series(series.id);
+    let bookmarks = db.get_bookmarks(Some(series.id));
 
-    let pages = if chapter.format == "pdf" {
-        let count = chapter.page_count.max(0) as usize;
+    let pages: Vec<ChapterPageEntry> = if chapter.format == "pdf" {
+        let start = chapter.page_start.unwrap_or(0);
+        let count = match (chapter.page_start, chapter.page_end) {
+            (Some(s), Some(e)) => (e - s).max(0),
+            _ => chapter.page_count.max(0),
+        };
         (0..count)
-            .map(|i| ChapterPageEntry {
-                index: i,
-                name: format!("Page {}", i + 1),
-                url: format!("http://tanko.localhost/pdf/{}", chapter.id),
+            .map(|idx| ChapterPageEntry {
+                index: idx as usize,
+                name: format!("Page {}", idx + 1),
+                url: akasha_url(&format!("pdf/{}#page={}", chapter.id, start + idx + 1)),
                 is_pdf: true,
             })
             .collect()
     } else {
         let info = list_chapter_pages(&chapter.format, &chapter.path);
-        let start = chapter.page_start.unwrap_or(0).max(0) as usize;
-        let end = chapter
-            .page_end
-            .map(|e| (e + 1).min(info.pages.len() as i64) as usize)
-            .unwrap_or(info.pages.len());
-
-        if start < info.pages.len() && start < end {
-            info.pages[start..end]
-                .iter()
-                .enumerate()
-                .map(|(rel_idx, name)| ChapterPageEntry {
-                    index: rel_idx,
-                    name: name.clone(),
-                    url: format!("http://tanko.localhost/page/{}/{}", chapter.id, start + rel_idx),
-                    is_pdf: false,
-                })
-                .collect()
-        } else {
-            info.pages
-                .iter()
-                .enumerate()
-                .map(|(idx, name)| ChapterPageEntry {
-                    index: idx,
-                    name: name.clone(),
-                    url: format!("http://tanko.localhost/page/{}/{}", chapter.id, idx),
-                    is_pdf: false,
-                })
-                .collect()
+        let names = slice_chapter_pages(&info.pages, chapter.page_start, chapter.page_end);
+        if names.len() as i64 != chapter.page_count {
+            db.update_chapter_page_count(chapter.id, names.len() as i64);
+            chapter.page_count = names.len() as i64;
         }
+        names
+            .iter()
+            .enumerate()
+            .map(|(idx, name)| ChapterPageEntry {
+                index: idx,
+                name: name.clone(),
+                url: akasha_url(&format!("page/{}/{}", chapter.id, idx)),
+                is_pdf: false,
+            })
+            .collect()
     };
 
-    Some(ReaderStatePayload {
-        series,
-        chapter,
-        chapters,
-        pages,
-        bookmarks,
-    })
+    Some(ReaderStatePayload { series, chapter, chapters, pages, bookmarks })
+}
+
+#[tauri::command]
+async fn reader_open_chapter(state: State<'_, AppState>, chapter_id: i64) -> CmdResult<Option<ReaderStatePayload>> {
+    let db = Arc::clone(&state.db);
+    blocking(move || build_reader_payload(&db, chapter_id)).await
 }
 
 #[tauri::command]
@@ -683,11 +957,23 @@ fn bookmarks_list(state: State<'_, AppState>, series_id: Option<i64>) -> Vec<Boo
 }
 
 #[tauri::command]
-fn bookmarks_add(state: State<'_, AppState>, input: AddBookmarkInput) -> Result<Bookmark, String> {
-    let thumb_path = input.thumb_data_url.as_deref().and_then(|du| {
-        state.cache.save_bookmark_thumb(&format!("bm-{}-{}-{}", input.chapter_id, input.page_index, cache::now_ms()), du)
-    });
-    state.db.add_bookmark(&input, thumb_path)
+async fn bookmarks_add(app: AppHandle, state: State<'_, AppState>, input: AddBookmarkInput) -> CmdResult<Bookmark> {
+    let key = format!("bm:{}:{}", input.chapter_id, input.page_index);
+    let cache = state.cache.clone();
+    let chapter = state.db.get_chapter_by_id(input.chapter_id);
+    let (data_url, page_index) = (input.thumb_data_url.clone(), input.page_index.max(0) as usize);
+    // The reader sends a rendered thumbnail for PDFs; for image chapters we make one from the page.
+    let thumb_path = blocking(move || match data_url {
+        Some(url) => cache.save_bookmark_thumb_from_data_url(&key, &url),
+        None => {
+            let (_, bytes) = read_chapter_page_at(&chapter?, page_index)?;
+            cache.save_bookmark_thumb(&key, &bytes)
+        }
+    })
+    .await?;
+    let bookmark = state.db.add_bookmark(&input, thumb_path)?;
+    emit_library_changed(&app);
+    Ok(bookmark)
 }
 
 #[tauri::command]
@@ -696,8 +982,9 @@ fn bookmarks_update_note(state: State<'_, AppState>, id: i64, note: String) {
 }
 
 #[tauri::command]
-fn bookmarks_remove(state: State<'_, AppState>, id: i64) {
+fn bookmarks_remove(app: AppHandle, state: State<'_, AppState>, id: i64) {
     state.db.remove_bookmark(id);
+    emit_library_changed(&app);
 }
 
 #[tauri::command]
@@ -707,91 +994,100 @@ fn collections_list(state: State<'_, AppState>) -> Vec<Collection> {
 
 #[tauri::command]
 fn collections_create(
+    app: AppHandle,
     state: State<'_, AppState>,
     name: String,
     description: Option<String>,
     accent_color: Option<String>,
-) -> Result<Collection, String> {
-    state.db.create_collection(
+) -> CmdResult<Collection> {
+    let created = state.db.create_collection(
         &name,
         description.as_deref().unwrap_or(""),
-        accent_color.as_deref().unwrap_or("#3B82F6"),
-    )
+        accent_color.as_deref().unwrap_or(DEFAULT_ACCENT),
+    )?;
+    emit_library_changed(&app);
+    Ok(created)
 }
 
 #[tauri::command]
 fn collections_update(
+    app: AppHandle,
     state: State<'_, AppState>,
     id: i64,
     name: String,
     description: Option<String>,
     accent_color: Option<String>,
 ) -> Option<Collection> {
-    state.db.update_collection(
+    let updated = state.db.update_collection(
         id,
         &name,
         description.as_deref().unwrap_or(""),
-        accent_color.as_deref().unwrap_or("#3B82F6"),
-    )
+        accent_color.as_deref().unwrap_or(DEFAULT_ACCENT),
+    );
+    emit_library_changed(&app);
+    updated
 }
 
 #[tauri::command]
-fn collections_delete(state: State<'_, AppState>, id: i64) {
+fn collections_delete(app: AppHandle, state: State<'_, AppState>, id: i64) {
     state.db.delete_collection(id);
+    emit_library_changed(&app);
 }
 
 #[tauri::command]
-fn collections_set_series(state: State<'_, AppState>, series_id: i64, collection_ids: Vec<i64>) {
+fn collections_set_series(app: AppHandle, state: State<'_, AppState>, series_id: i64, collection_ids: Vec<i64>) {
     state.db.set_series_collections(series_id, &collection_ids);
+    emit_library_changed(&app);
 }
 
 #[tauri::command]
-fn collections_toggle_series(state: State<'_, AppState>, collection_id: i64, series_id: i64) -> bool {
-    state.db.toggle_series_in_collection(collection_id, series_id)
+fn collections_toggle_series(app: AppHandle, state: State<'_, AppState>, collection_id: i64, series_id: i64) -> bool {
+    let added = state.db.toggle_series_in_collection(collection_id, series_id);
+    emit_library_changed(&app);
+    added
 }
 
-// ==================== STATS & CACHE ====================
+// ==================== MAINTENANCE & STATS ====================
 
 #[tauri::command]
-fn stats_get(state: State<'_, AppState>) -> LibraryStats {
-    state.db.get_stats(state.cache.size_bytes())
-}
-
-#[tauri::command]
-fn cache_clear(state: State<'_, AppState>) {
-    clear_archive_caches();
-    state.cache.clear_all();
+async fn stats_get(state: State<'_, AppState>) -> CmdResult<LibraryStats> {
+    let (db, cache) = (Arc::clone(&state.db), state.cache.clone());
+    blocking(move || db.get_stats(cache.size_bytes())).await
 }
 
 #[tauri::command]
-async fn cache_rebuild_covers(app: AppHandle, state: State<'_, AppState>) -> Result<(), String> {
-    let db = Arc::clone(&state.db);
+async fn cache_clear(state: State<'_, AppState>) -> CmdResult<()> {
     let cache = state.cache.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        scan_all_libraries_sync(&app, &db, &cache, true);
+    blocking(move || cache.clear_all()).await
+}
+
+#[tauri::command]
+async fn cache_rebuild_covers(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
+    let (db, cache) = (Arc::clone(&state.db), state.cache.clone());
+    let progress = scan_progress_emitter(&app);
+    blocking(move || {
+        cache.clear_covers();
+        scan_all(&db, &cache, true, &progress)
     })
-    .await;
+    .await?;
+    emit_library_changed(&app);
     Ok(())
 }
 
-// ==================== ONLINE COMMANDS ====================
+// ==================== ONLINE (AniList discovery + MangaDex reading) ====================
 
 #[tauri::command]
-fn online_get_genres() -> Vec<String> {
-    ANILIST_GENRES.iter().map(|s| s.to_string()).collect()
+fn online_get_genres() -> Vec<&'static str> {
+    ANILIST_GENRES.to_vec()
 }
 
 #[tauri::command]
-async fn online_browse(state: State<'_, AppState>, params: OnlineBrowseParams) -> Result<OnlineBrowseResult, String> {
-    browse_online(&state.http, &params).await
+async fn online_browse(state: State<'_, AppState>, params: OnlineBrowseParams) -> CmdResult<OnlineBrowseResult> {
+    Ok(browse_online(&state.http, &params).await)
 }
 
 #[tauri::command]
-async fn online_detail(
-    state: State<'_, AppState>,
-    item: OnlineMangaItem,
-    include_nsfw: Option<bool>,
-) -> Result<OnlineMangaDetail, String> {
+async fn online_detail(state: State<'_, AppState>, item: OnlineMangaItem, include_nsfw: Option<bool>) -> CmdResult<OnlineMangaDetail> {
     Ok(fetch_online_manga_detail(&state.http, item, include_nsfw.unwrap_or(false)).await)
 }
 
@@ -801,44 +1097,57 @@ async fn online_open_chapter(
     manga: OnlineMangaItem,
     chapter: OnlineChapter,
     chapters: Vec<OnlineChapter>,
-) -> Result<OnlineReaderPayload, String> {
-    open_online_chapter_payload(&state.http, manga, chapter, chapters).await
+) -> CmdResult<Option<OnlineReaderPayload>> {
+    Ok(open_online_chapter_payload(&state.http, manga, chapter, chapters).await)
 }
 
 #[tauri::command]
-async fn online_download_chapter(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    manga: OnlineMangaItem,
-    chapter: OnlineChapter,
-) -> Result<Value, String> {
-    let (file_path, series_dir, page_count) =
-        download_online_chapter_to_cbz(&app, &state.http, &state.downloads_dir, &manga, &chapter).await?;
+async fn online_download_chapter(app: AppHandle, state: State<'_, AppState>, manga: OnlineMangaItem, chapter: OnlineChapter) -> CmdResult<Value> {
+    let root = downloads_root(&app, &state);
+    let chapter_id = chapter.id.clone();
+    let app_for_progress = app.clone();
+    let downloaded = download_online_chapter_to_cbz(&state.http, &root, &manga, &chapter, move |current, total| {
+        let _ = app_for_progress.emit(
+            "online:downloadProgress",
+            json!({ "chapterId": chapter_id, "current": current, "total": total }),
+        );
+    })
+    .await?;
+
+    // Register the downloads folder as a library and index it quietly (no scan pill in the title bar).
+    let root_str = root.to_string_lossy().to_string();
+    let lib = match state.db.get_libraries().into_iter().find(|l| same_path(&l.path, &root_str)) {
+        Some(existing) => existing,
+        None => state.db.add_library(&root_str, Some("Downloads"), false)?,
+    };
+    let (db, cache) = (Arc::clone(&state.db), state.cache.clone());
+    let _ = blocking(move || scan_library(&db, &cache, &lib, false, false, &silent_progress)).await?;
+
+    let series_dir = downloaded.series_dir.to_string_lossy().to_string();
+    if let Some(saved) = state.db.get_series_by_path(&series_dir) {
+        state.db.set_series_metadata_fetched(saved.id, true);
+        state.db.set_series_chapters_checked(saved.id, true);
+        state.db.set_series_nsfw(saved.id, manga.is_nsfw, true);
+    }
+    setup_folder_watchers(&app, &state);
+
     Ok(json!({
-        "filePath": file_path,
+        "filePath": downloaded.file_path.to_string_lossy(),
         "seriesDir": series_dir,
-        "pageCount": page_count
+        "pageCount": downloaded.page_count,
     }))
 }
 
 #[tauri::command]
-fn online_check_downloaded(
-    state: State<'_, AppState>,
-    manga_title: String,
-    chapters: Vec<OnlineChapter>,
-) -> Vec<String> {
-    get_downloaded_online_chapter_ids(&state.downloads_dir, &manga_title, &chapters)
+fn online_check_downloaded(app: AppHandle, state: State<'_, AppState>, manga_title: String, chapters: Vec<ChapterRef>) -> Vec<String> {
+    get_downloaded_online_chapter_ids(&downloads_root(&app, &state), &manga_title, &chapters)
 }
 
 #[tauri::command]
-fn online_open_downloads_folder(state: State<'_, AppState>) {
-    let _ = std::fs::create_dir_all(&state.downloads_dir);
-    #[cfg(target_os = "windows")]
-    {
-        let _ = std::process::Command::new("explorer")
-            .arg(&state.downloads_dir)
-            .spawn();
-    }
+fn online_open_downloads_folder(app: AppHandle, state: State<'_, AppState>) {
+    let root = downloads_root(&app, &state);
+    let _ = std::fs::create_dir_all(&root);
+    open_in_shell(&root.to_string_lossy());
 }
 
 #[tauri::command]
@@ -857,7 +1166,7 @@ fn online_bookmarks_list(state: State<'_, AppState>) -> Vec<OnlineBookmark> {
 }
 
 #[tauri::command]
-fn online_bookmarks_add(state: State<'_, AppState>, input: OnlineBookmarkInput) -> Result<OnlineBookmark, String> {
+fn online_bookmarks_add(state: State<'_, AppState>, input: OnlineBookmarkInput) -> CmdResult<OnlineBookmark> {
     state.db.add_online_bookmark(&input)
 }
 
@@ -881,160 +1190,460 @@ fn online_history_remove(state: State<'_, AppState>, item_key: String) {
     state.db.remove_online_history(&item_key);
 }
 
-// ==================== PROTOCOL & ENTRYPOINT ====================
+// ==================== "akasha" PROTOCOL (covers, pages, PDFs, proxied online images) ====================
 
-fn cors_response(status: StatusCode, mime: &str, body: Vec<u8>) -> Response<Vec<u8>> {
+type ProtocolResponse = Response<Vec<u8>>;
+
+fn respond(status: StatusCode, mime: &str, cache_control: &str, body: Vec<u8>) -> ProtocolResponse {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, mime)
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-        .header(header::CACHE_CONTROL, "public, max-age=3600")
+        .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "Accept-Ranges, Content-Range, Content-Length")
+        .header(header::CACHE_CONTROL, cache_control)
         .body(body)
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
+fn respond_text(status: StatusCode, message: &str) -> ProtocolResponse {
+    respond(status, "text/plain", "no-store", message.as_bytes().to_vec())
+}
+
+fn query_param(query: &str, key: &str) -> Option<String> {
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        (k == key).then(|| urlencoding::decode(&v.replace('+', " ")).ok().map(|s| s.into_owned())).flatten()
+    })
+}
+
+/// Parses "bytes=a-b", "bytes=a-" and "bytes=-n" against a file of total bytes.
+/// Ok(None): no usable Range header. Err(()): unsatisfiable (HTTP 416).
+fn parse_range(range_header: Option<&str>, total: u64) -> Result<Option<(u64, u64)>, ()> {
+    let Some(spec) = range_header.and_then(|h| h.trim().strip_prefix("bytes=")) else {
+        return Ok(None);
+    };
+    let Some((start_s, end_s)) = spec.split(',').next().unwrap_or("").trim().split_once('-') else {
+        return Ok(None);
+    };
+    let (start_s, end_s) = (start_s.trim(), end_s.trim());
+    let (start, end) = match (start_s.is_empty(), end_s.is_empty()) {
+        (true, true) => return Ok(None),
+        (true, false) => {
+            // Suffix range: the last N bytes
+            let suffix: u64 = end_s.parse().map_err(|_| ())?;
+            (total.saturating_sub(suffix), total.saturating_sub(1))
+        }
+        (false, true) => (start_s.parse().map_err(|_| ())?, total.saturating_sub(1)),
+        (false, false) => (start_s.parse().map_err(|_| ())?, end_s.parse().map_err(|_| ())?),
+    };
+    if total == 0 || start > end || start >= total {
+        return Err(());
+    }
+    Ok(Some((start, end.min(total - 1))))
+}
+
+/// Serves a file with HTTP Range support so pdf.js can read large PDFs in chunks.
+fn serve_file_with_range(path: &Path, mime: &str, cache_control: &str, range_header: Option<&str>) -> ProtocolResponse {
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return respond_text(StatusCode::NOT_FOUND, "File missing");
+    };
+    let total = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let range = match parse_range(range_header, total) {
+        Ok(range) => range,
+        Err(()) => {
+            return Response::builder()
+                .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                .header(header::CONTENT_RANGE, format!("bytes */{total}"))
+                .header(header::ACCEPT_RANGES, "bytes")
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .body(Vec::new())
+                .unwrap_or_else(|_| Response::new(Vec::new()));
+        }
+    };
+
+    let (start, end) = range.unwrap_or((0, total.saturating_sub(1)));
+    let len = if total == 0 { 0 } else { end - start + 1 };
+    let mut body = vec![0u8; len as usize];
+    if len > 0 && (file.seek(SeekFrom::Start(start)).is_err() || file.read_exact(&mut body).is_err()) {
+        return respond_text(StatusCode::INTERNAL_SERVER_ERROR, "Read error");
+    }
+
+    let mut builder = Response::builder()
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, cache_control)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .header(header::ACCESS_CONTROL_EXPOSE_HEADERS, "Accept-Ranges, Content-Range, Content-Length")
+        .header(header::CONTENT_LENGTH, len.to_string());
+    builder = if range.is_some() {
+        builder
+            .status(StatusCode::PARTIAL_CONTENT)
+            .header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{total}"))
+    } else {
+        builder.status(StatusCode::OK)
+    };
+    builder.body(body).unwrap_or_else(|_| Response::new(Vec::new()))
+}
+
+async fn handle_protocol_request(app: AppHandle, request: tauri::http::Request<Vec<u8>>) -> ProtocolResponse {
+    if request.method() == tauri::http::Method::OPTIONS {
+        return Response::builder()
+            .status(StatusCode::NO_CONTENT)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .header(header::ACCESS_CONTROL_ALLOW_HEADERS, "Range")
+            .header(header::ACCESS_CONTROL_ALLOW_METHODS, "GET, HEAD, OPTIONS")
+            .body(Vec::new())
+            .unwrap_or_else(|_| Response::new(Vec::new()));
+    }
+
+    let state = app.state::<AppState>();
+    let uri = request.uri();
+    let path = uri.path().trim_start_matches('/').to_string();
+    let query = uri.query().unwrap_or("").to_string();
+    let range_header = request.headers().get(header::RANGE).and_then(|v| v.to_str().ok()).map(str::to_string);
+    let mut segments = path.split('/').filter(|s| !s.is_empty());
+
+    match segments.next() {
+        // /cover?path=<absolute image path>: cached covers and bookmark thumbnails
+        Some("cover") => {
+            let Some(file_path) = query_param(&query, "path") else {
+                return respond_text(StatusCode::BAD_REQUEST, "Missing path");
+            };
+            if !is_image_name(&file_path) {
+                return respond_text(StatusCode::FORBIDDEN, "Not an image");
+            }
+            let mime = get_mime_type(&file_path);
+            match blocking(move || serve_file_with_range(Path::new(&file_path), mime, "public, max-age=86400", range_header.as_deref())).await {
+                Ok(resp) => resp,
+                Err(_) => respond_text(StatusCode::INTERNAL_SERVER_ERROR, "Read error"),
+            }
+        }
+
+        // /online-img?url=<https image on an allow-listed host>
+        Some("online-img") => {
+            let Some(target) = query_param(&query, "url").filter(|u| is_allowed_online_image_url(u)) else {
+                return respond_text(StatusCode::FORBIDDEN, "Forbidden image host");
+            };
+            let fetched = state
+                .http
+                .get(&target)
+                .header(header::USER_AGENT, USER_AGENT)
+                .timeout(Duration::from_secs(15))
+                .send()
+                .await;
+            match fetched {
+                Ok(resp) if resp.status().is_success() => {
+                    let mime = resp
+                        .headers()
+                        .get(header::CONTENT_TYPE)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("image/jpeg")
+                        .to_string();
+                    match resp.bytes().await {
+                        Ok(bytes) => respond(StatusCode::OK, &mime, "public, max-age=86400", bytes.to_vec()),
+                        Err(_) => respond_text(StatusCode::BAD_GATEWAY, "Upstream read error"),
+                    }
+                }
+                Ok(resp) => respond_text(
+                    StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
+                    "Upstream error",
+                ),
+                Err(_) => respond_text(StatusCode::BAD_GATEWAY, "Upstream unreachable"),
+            }
+        }
+
+        // /page/<chapterId>/<pageIndex>: index is relative to the chapter's own page range
+        Some("page") => {
+            let ids = (
+                segments.next().and_then(|s| s.parse::<i64>().ok()),
+                segments.next().and_then(|s| s.parse::<usize>().ok()),
+            );
+            let (Some(chapter_id), Some(page_index)) = ids else {
+                return respond_text(StatusCode::BAD_REQUEST, "Invalid page URL");
+            };
+            let Some(chapter) = state.db.get_chapter_by_id(chapter_id) else {
+                return respond_text(StatusCode::NOT_FOUND, "Chapter not found");
+            };
+            match blocking(move || read_chapter_page_at(&chapter, page_index)).await {
+                Ok(Some((name, bytes))) => respond(StatusCode::OK, get_mime_type(&name), "public, max-age=3600", bytes),
+                _ => respond_text(StatusCode::NOT_FOUND, "Page not found"),
+            }
+        }
+
+        // /pdf/<chapterId>: the PDF file itself, with Range support for pdf.js
+        Some("pdf") => {
+            let chapter = segments.next().and_then(|s| s.parse::<i64>().ok()).and_then(|id| state.db.get_chapter_by_id(id));
+            let Some(chapter) = chapter.filter(|c| c.format == "pdf") else {
+                return respond_text(StatusCode::NOT_FOUND, "PDF not found");
+            };
+            match blocking(move || {
+                serve_file_with_range(Path::new(&chapter.path), "application/pdf", "public, max-age=3600", range_header.as_deref())
+            })
+            .await
+            {
+                Ok(resp) => resp,
+                Err(_) => respond_text(StatusCode::INTERNAL_SERVER_ERROR, "Read error"),
+            }
+        }
+
+        _ => respond_text(StatusCode::NOT_FOUND, "Unknown akasha route"),
+    }
+}
+
+// ==================== FIRST RUN ====================
+
+struct DemoMeta {
+    title: &'static str,
+    author: &'static str,
+    artist: &'static str,
+    publisher: &'static str,
+    year: i64,
+    status: &'static str,
+    synopsis: &'static str,
+    genres: &'static [&'static str],
+    tags: &'static [&'static str],
+    rating: f64,
+    direction: &'static str,
+    mode: &'static str,
+    favorite: bool,
+    /// Page to pre-open in the first chapter so "Continue Reading" is populated.
+    progress_page: Option<i64>,
+}
+
+const DEMO_META: &[DemoMeta] = &[
+    DemoMeta {
+        title: "Kurogane Horizon",
+        author: "Haruto Takahashi",
+        artist: "Mina Aoki",
+        publisher: "Akasha Press",
+        year: 2025,
+        status: "ongoing",
+        synopsis: "Above a drowned archipelago connected by iron monorails, courier Renji intercepts a weathered star-chart that points to the last unmapped cloud spire.",
+        genres: &["Sci-Fi", "Adventure", "Mystery"],
+        tags: &["Demo", "Airships", "Shonen", "High Contrast"],
+        rating: 4.9,
+        direction: "rtl",
+        mode: "single",
+        favorite: true,
+        progress_page: Some(2),
+    },
+    DemoMeta {
+        title: "Paper Lantern Alley",
+        author: "Yui Sato",
+        artist: "Yui Sato",
+        publisher: "Koma Editions",
+        year: 2024,
+        status: "completed",
+        synopsis: "Tucked between two towering commuter stations in Kyoto, a midnight bookshop opens only when rain strikes its cedar eaves—lending forgotten volumes to sleepless strangers.",
+        genres: &["Slice of Life", "Drama", "Supernatural"],
+        tags: &["Demo", "Cozy", "CBZ Archive", "ComicInfo"],
+        rating: 4.7,
+        direction: "rtl",
+        mode: "double",
+        favorite: true,
+        progress_page: Some(1),
+    },
+    DemoMeta {
+        title: "Solstice Meridian",
+        author: "Elena Vance",
+        artist: "Devon Park",
+        publisher: "Northstar Comics",
+        year: 2026,
+        status: "ongoing",
+        synopsis: "An architectural thriller serialized in crisp PDF format. Two cartographers race across glass desert observatories before the winter alignment erases every shadow.",
+        genres: &["Thriller", "Graphic Novel", "Architecture"],
+        tags: &["Demo", "PDF Format", "Full Color"],
+        rating: 4.6,
+        direction: "ltr",
+        mode: "single",
+        favorite: false,
+        progress_page: None,
+    },
+    DemoMeta {
+        title: "Driftwood Signal",
+        author: "Kenji Mori",
+        artist: "Hana Watanabe",
+        publisher: "Cobalt Scroll",
+        year: 2026,
+        status: "ongoing",
+        synopsis: "Designed for vertical webtoon scrolling: a coastal lighthouse technician begins decoding rhythmic amber flashes coming from beneath the breakwall at 3:14 AM.",
+        genres: &["Mystery", "Webtoon", "Sci-Fi"],
+        tags: &["Demo", "Webtoon Strip", "CB7 Archive"],
+        rating: 4.8,
+        direction: "ltr",
+        mode: "webtoon",
+        favorite: false,
+        progress_page: None,
+    },
+];
+
+/// On the very first launch, adds the bundled Demo Showcase library with starter metadata,
+/// a little reading progress and two collections, exactly like v1.
+pub fn seed_demo_library_on_first_run(db: &AkashaDb, cache: &CacheManager, demo_path: Option<&str>) {
+    if db.get_settings().onboarding_completed {
+        return;
+    }
+    let done = || {
+        db.update_settings(json!({ "onboardingCompleted": true }));
+    };
+    let Some(demo_path) = demo_path.filter(|_| db.get_libraries().is_empty()) else {
+        done();
+        return;
+    };
+    let Ok(lib) = db.add_library(demo_path, Some("Demo Showcase"), true) else {
+        done();
+        return;
+    };
+    let _ = scan_library(db, cache, &lib, false, true, &silent_progress);
+
+    let strings = |items: &[&str]| -> Vec<String> { items.iter().map(|s| s.to_string()).collect() };
+    let mut late_night: Vec<i64> = Vec::new();
+    let mut favorites: Vec<i64> = Vec::new();
+
+    for series in db.get_all_series() {
+        let Some(meta) = DEMO_META.iter().find(|m| m.title == series.title) else { continue };
+        db.update_series_metadata(
+            series.id,
+            &SeriesMetadataUpdate {
+                author: Some(meta.author.to_string()),
+                artist: Some(meta.artist.to_string()),
+                publisher: Some(meta.publisher.to_string()),
+                year: Some(Some(meta.year)),
+                status: Some(meta.status.to_string()),
+                synopsis: Some(meta.synopsis.to_string()),
+                genres: Some(strings(meta.genres)),
+                tags: Some(strings(meta.tags)),
+                rating: Some(Some(meta.rating)),
+                reading_direction: Some(Some(meta.direction.to_string())),
+                reading_mode: Some(Some(meta.mode.to_string())),
+                is_favorite: Some(meta.favorite),
+                ..Default::default()
+            },
+        );
+        if meta.genres.contains(&"Sci-Fi") || meta.genres.contains(&"Mystery") {
+            late_night.push(series.id);
+        }
+        if meta.favorite {
+            favorites.push(series.id);
+        }
+        if let (Some(page), Some(first)) = (meta.progress_page, db.get_chapters_by_series(series.id).first()) {
+            db.save_reading_progress(&SaveProgressInput {
+                chapter_id: first.id,
+                current_page: page.min((first.page_count - 1).max(0)),
+                scroll_progress: None,
+                is_completed: Some(false),
+            });
+        }
+    }
+
+    let add_collection = |name: &str, description: &str, accent: &str, ids: &[i64]| {
+        if ids.is_empty() {
+            return;
+        }
+        if let Ok(col) = db.create_collection(name, description, accent) {
+            for sid in ids {
+                db.toggle_series_in_collection(col.id, *sid);
+            }
+        }
+    };
+    add_collection(
+        "Late Night Reads",
+        "Atmospheric sci-fi and mystery volumes saved for quiet evenings.",
+        "#3B82F6",
+        &late_night,
+    );
+    add_collection(
+        "All-Time Favorites",
+        "Essential tankōbon editions worth re-reading anytime.",
+        "#F43F5E",
+        &favorites,
+    );
+    done();
+}
+
+/// v1 (Electron) kept its database and cover cache in %APPDATA%\<app name>. If this install has no
+/// database yet, carry that data over so an upgrade keeps the library, progress and settings.
+fn import_v1_user_data(app_data_dir: &Path) {
+    if app_data_dir.join("akasha.sqlite").exists() {
+        return;
+    }
+    let Some(roaming) = dirs_roaming() else { return };
+    // Folder names used by earlier releases, when the product was still called Tankō.
+    for name in ["com.tanko.reader", "Tank\u{14d}", "tanko", "Tanko"] {
+        let old_dir = roaming.join(name);
+        let old_db = old_dir.join("tanko.sqlite");
+        if old_dir == app_data_dir || !old_db.is_file() {
+            continue;
+        }
+        if std::fs::create_dir_all(app_data_dir).is_err() || std::fs::copy(&old_db, app_data_dir.join("akasha.sqlite")).is_err() {
+            return;
+        }
+        // Covers / thumbnails are referenced by absolute path inside the old folder and keep working
+        // from there; anything missing is simply regenerated by the next scan.
+        return;
+    }
+}
+
+fn dirs_roaming() -> Option<PathBuf> {
+    if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        None
+    }
+}
+
+// ==================== APP ====================
+
 pub fn run() {
     let http = reqwest::Client::builder()
-        .user_agent("Tanko/2.0.0 (Windows; +https://github.com/rgxjapan/tanko)")
-        .timeout(Duration::from_secs(20))
+        .user_agent(USER_AGENT)
+        .timeout(Duration::from_secs(30))
         .pool_max_idle_per_host(8)
         .build()
         .expect("Failed to build HTTP client");
 
     tauri::Builder::default()
-        .register_asynchronous_uri_scheme_protocol("tanko", |ctx, request, responder| {
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        }))
+        .register_asynchronous_uri_scheme_protocol("akasha", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn(async move {
-                if request.method() == tauri::http::Method::OPTIONS {
-                    responder.respond(cors_response(StatusCode::NO_CONTENT, "text/plain", Vec::new()));
-                    return;
-                }
-
-                let state = app.state::<AppState>();
-                let uri = request.uri();
-                let path = uri.path();
-                let query = uri.query().unwrap_or("");
-
-                if path == "/online-img" {
-                    let raw_url = query
-                        .split('&')
-                        .find_map(|pair| pair.strip_prefix("url="))
-                        .and_then(|v| urlencoding::decode(v).ok())
-                        .map(|s| s.into_owned());
-
-                    let Some(target) = raw_url.filter(|u| is_allowed_online_image_url(u)) else {
-                        responder.respond(cors_response(StatusCode::FORBIDDEN, "text/plain", b"Forbidden".to_vec()));
-                        return;
-                    };
-
-                    match state.http.get(&target).send().await {
-                        Ok(resp) if resp.status().is_success() => {
-                            let ct = resp
-                                .headers()
-                                .get(header::CONTENT_TYPE)
-                                .and_then(|v| v.to_str().ok())
-                                .unwrap_or("image/jpeg")
-                                .to_string();
-                            if let Ok(bytes) = resp.bytes().await {
-                                responder.respond(cors_response(StatusCode::OK, &ct, bytes.to_vec()));
-                                return;
-                            }
-                        }
-                        _ => {}
-                    }
-                    responder.respond(cors_response(StatusCode::NOT_FOUND, "text/plain", b"Not found".to_vec()));
-                    return;
-                }
-
-                if path == "/cover" {
-                    let file_path = query
-                        .split('&')
-                        .find_map(|pair| pair.strip_prefix("path="))
-                        .and_then(|v| urlencoding::decode(v).ok())
-                        .map(|s| s.into_owned());
-
-                    if let Some(fp) = file_path {
-                        if let Ok(bytes) = tokio::fs::read(&fp).await {
-                            let mime = get_mime_type(&fp);
-                            responder.respond(cors_response(StatusCode::OK, mime, bytes));
-                            return;
-                        }
-                    }
-                    responder.respond(cors_response(StatusCode::NOT_FOUND, "text/plain", b"Cover not found".to_vec()));
-                    return;
-                }
-
-                if let Some(rest) = path.strip_prefix("/pdf/") {
-                    if let Ok(ch_id) = rest.parse::<i64>() {
-                        if let Some(ch) = state.db.get_chapter_by_id(ch_id) {
-                            if let Ok(bytes) = tokio::fs::read(&ch.path).await {
-                                responder.respond(cors_response(StatusCode::OK, "application/pdf", bytes));
-                                return;
-                            }
-                        }
-                    }
-                    responder.respond(cors_response(StatusCode::NOT_FOUND, "text/plain", b"PDF not found".to_vec()));
-                    return;
-                }
-
-                if let Some(rest) = path.strip_prefix("/page/") {
-                    let mut parts = rest.split('/');
-                    if let (Some(cid_s), Some(idx_s)) = (parts.next(), parts.next()) {
-                        if let (Ok(cid), Ok(idx)) = (cid_s.parse::<i64>(), idx_s.parse::<usize>()) {
-                            if let Some(ch) = state.db.get_chapter_by_id(cid) {
-                                let db_fmt = ch.format.clone();
-                                let db_path = ch.path.clone();
-                                let res = tokio::task::spawn_blocking(move || {
-                                    let info = list_chapter_pages(&db_fmt, &db_path);
-                                    let page_name = info.pages.get(idx)?.clone();
-                                    let bytes = read_chapter_page(&db_fmt, &db_path, &page_name)?;
-                                    Some((get_mime_type(&page_name), bytes))
-                                })
-                                .await
-                                .ok()
-                                .flatten();
-
-                                if let Some((mime, bytes)) = res {
-                                    responder.respond(cors_response(StatusCode::OK, mime, bytes));
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                    responder.respond(cors_response(StatusCode::NOT_FOUND, "text/plain", b"Page not found".to_vec()));
-                    return;
-                }
-
-                responder.respond(cors_response(StatusCode::NOT_FOUND, "text/plain", b"Not found".to_vec()));
+                responder.respond(handle_protocol_request(app, request).await);
             });
         })
         .setup(move |app| {
-            let app_data_dir = app
-                .path()
-                .app_data_dir()
-                .unwrap_or_else(|_| std::env::temp_dir().join("tanko"));
-            let downloads_dir = app_data_dir.join("downloads");
-            let _ = std::fs::create_dir_all(&downloads_dir);
+            let app_data_dir = app.path().app_data_dir().unwrap_or_else(|_| std::env::temp_dir().join("akasha"));
+            import_v1_user_data(&app_data_dir);
 
-            let db = Arc::new(TankoDb::open(&app_data_dir).expect("Failed to open SQLite DB"));
+            let db = Arc::new(AkashaDb::open(&app_data_dir)?);
             let cache = CacheManager::new(&app_data_dir);
-            let settings = db.get_settings();
+            seed_demo_library_on_first_run(&db, &cache, get_demo_library_path(app.handle()).as_deref());
 
-            if let Some(win) = app.get_webview_window("main") {
-                apply_windows_mica(&win, resolve_is_dark(&settings.theme));
+            let theme = db.get_settings().theme;
+            if let Some(window) = app.get_webview_window("main") {
+                apply_theme_source(&window, &theme);
+                apply_window_material(&window, resolve_is_dark(&theme, Some(&window)));
             }
 
-            let state = AppState {
-                db,
-                cache,
-                http,
-                app_data_dir,
-                downloads_dir,
-                watchers: Mutex::new(Vec::new()),
-            };
+            let state = AppState { db, cache, http, app_data_dir, watchers: Mutex::new(Vec::new()) };
             setup_folder_watchers(app.handle(), &state);
             app.manage(state);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            // The OS switched between light and dark (or the accent colour changed with it).
+            if let tauri::WindowEvent::ThemeChanged(_) = event {
+                let webview = window.app_handle().get_webview_window(window.label());
+                let _ = window.emit(
+                    "system:themeChanged",
+                    json!({ "isDark": system_prefers_dark(webview.as_ref()), "accentColor": system_accent_hex() }),
+                );
+            }
         })
         .invoke_handler(tauri::generate_handler![
             system_get_info,
@@ -1117,5 +1726,29 @@ pub fn run() {
             online_history_remove
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Tankō");
+        .expect("error while running Akasha");
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::*;
+
+    #[test]
+    fn range_parsing() {
+        assert_eq!(parse_range(None, 100), Ok(None));
+        assert_eq!(parse_range(Some("bytes=0-9"), 100), Ok(Some((0, 9))));
+        assert_eq!(parse_range(Some("bytes=90-"), 100), Ok(Some((90, 99))));
+        assert_eq!(parse_range(Some("bytes=-10"), 100), Ok(Some((90, 99))));
+        assert_eq!(parse_range(Some("bytes=50-500"), 100), Ok(Some((50, 99))));
+        assert_eq!(parse_range(Some("bytes=100-"), 100), Err(()));
+        assert_eq!(parse_range(Some("bytes=9-3"), 100), Err(()));
+        assert_eq!(parse_range(Some("items=0-9"), 100), Ok(None));
+    }
+
+    #[test]
+    fn query_params_are_decoded() {
+        assert_eq!(query_param("path=C%3A%5CUsers%5Ca%20b%5Cc.jpg", "path").as_deref(), Some("C:\\Users\\a b\\c.jpg"));
+        assert_eq!(query_param("a=1&url=https%3A%2F%2Fx%2Fy%3Fq%3D1%26r%3D2", "url").as_deref(), Some("https://x/y?q=1&r=2"));
+        assert_eq!(query_param("a=1", "path"), None);
+    }
 }

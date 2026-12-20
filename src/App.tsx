@@ -84,10 +84,10 @@ export default function App() {
       setDraggingFiles(false);
       const files = Array.from(e.dataTransfer?.files ?? []);
       const paths = files
-        .map((f) => window.tanko.getPathForFile(f))
+        .map((f) => window.akasha.getPathForFile(f))
         .filter((p): p is string => Boolean(p));
       if (paths.length === 0) return;
-      const res = await window.tanko.importDroppedPaths(paths);
+      const res = await window.akasha.importDroppedPaths(paths);
       if (res.addedLibraries > 0) {
         await refreshAll();
         toast(`Added ${res.addedLibraries} folder(s) to your library`, 'success');
@@ -114,7 +114,7 @@ export default function App() {
         style={{ alignItems: 'center', justifyContent: 'center', gap: 12 }}
       >
         <Loader2 size={28} className="spin" color="var(--accent)" />
-        <span style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>Loading Tankō...</span>
+        <span style={{ fontSize: 13.5, color: 'var(--text-secondary)' }}>Loading Akasha...</span>
       </div>
     );
   }
@@ -170,6 +170,7 @@ export default function App() {
 
       {activeReaderChapter && (
         <ReaderView
+          key={`reader-${activeReaderChapter.chapterId}`}
           chapterId={activeReaderChapter.chapterId}
           initialPage={activeReaderChapter.initialPage}
         />
@@ -177,6 +178,7 @@ export default function App() {
 
       {activeOnlineReader && (
         <OnlineReaderView
+          key={`online-reader-${activeOnlineReader.manga.key}-${activeOnlineReader.chapter.id}`}
           manga={activeOnlineReader.manga}
           chapter={activeOnlineReader.chapter}
           chapters={activeOnlineReader.chapters}
@@ -187,7 +189,7 @@ export default function App() {
       {draggingFiles && (
         <div className="drop-overlay">
           <FolderPlus size={44} color="var(--accent)" />
-          <span>Drop folder or manga archive to add to Tankō</span>
+          <span>Drop folder or manga archive to add to Akasha</span>
         </div>
       )}
 

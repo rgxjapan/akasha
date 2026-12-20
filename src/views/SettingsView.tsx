@@ -10,7 +10,7 @@ import {
 import { useApp } from '@/context/AppContext';
 import { formatBytes, formatRelativeTime } from '@/lib/api';
 import type { FitMode, ReadingDirection, ReadingMode, ThemeMode } from '@/lib/types';
-import appIcon from '../../resources/icon.svg';
+import appIcon from '../../resources/icon.png';
 
 const ACCENTS = ['#3B82F6', '#6366F1', '#8B5CF6', '#EC4899', '#F43F5E', '#F59E0B', '#10B981', '#0EA5E9'];
 
@@ -44,7 +44,7 @@ export function SettingsView() {
       <div className="page-header">
         <div>
           <h1 className="page-title">Settings</h1>
-          <p className="page-subtitle">Personalize Tankō’s appearance, library folders, and reader defaults</p>
+          <p className="page-subtitle">Personalize Akasha’s appearance, library folders, and reader defaults</p>
         </div>
       </div>
 
@@ -135,6 +135,30 @@ export function SettingsView() {
 
         <div className="settings-card">
           <div>
+            <div className="settings-card-title">NSFW Panic Button Hotkey</div>
+            <div className="settings-card-desc">
+              Instantly hides all 18+ manga and switches to your most recently read SFW title; press it again to turn NSFW reading back on
+            </div>
+          </div>
+          <select
+            className="select"
+            style={{ width: 200 }}
+            value={settings.panicHotkey ?? 'Backquote'}
+            onChange={(e) => updateSettings({ panicHotkey: e.target.value })}
+          >
+            <option value="Backquote">` / ~ (Backquote · Default)</option>
+            <option value="F9">F9</option>
+            <option value="F10">F10</option>
+            <option value="F12">F12</option>
+            <option value="Insert">Insert</option>
+            <option value="Pause">Pause / Break</option>
+            <option value="Backslash">\ (Backslash)</option>
+            <option value="none">Disabled</option>
+          </select>
+        </div>
+
+        <div className="settings-card">
+          <div>
             <div className="settings-card-title">Auto-Detect NSFW on Import</div>
             <div className="settings-card-desc">
               {nsfwScanStatus
@@ -195,7 +219,7 @@ export function SettingsView() {
         <div className="settings-card">
           <div>
             <div className="settings-card-title">Startup Mode</div>
-            <div className="settings-card-desc">Choose whether Tankō opens in Local Library or Browse Online</div>
+            <div className="settings-card-desc">Choose whether Akasha opens in Local Library or Browse Online</div>
           </div>
           <select
             className="select"
@@ -246,7 +270,7 @@ export function SettingsView() {
           </div>
           <button
             className="btn btn-secondary btn-sm"
-            onClick={() => window.tanko.openOnlineDownloadsFolder()}
+            onClick={() => window.akasha.openOnlineDownloadsFolder()}
           >
             <FolderOpen size={14} /> Open Folder
           </button>
@@ -275,7 +299,7 @@ export function SettingsView() {
 
         {libraries.length === 0 ? (
           <div className="settings-card">
-            <div className="settings-card-desc">No folders added yet. Click “Add Folder” to point Tankō at your local manga or comics directory.</div>
+            <div className="settings-card-desc">No folders added yet. Click “Add Folder” to point Akasha at your local manga or comics directory.</div>
           </div>
         ) : (
           libraries.map((lib) => (
@@ -296,7 +320,7 @@ export function SettingsView() {
                 <button
                   className="icon-btn icon-btn-sm"
                   title="Show in Explorer"
-                  onClick={() => window.tanko.revealInExplorer(lib.path)}
+                  onClick={() => window.akasha.revealInExplorer(lib.path)}
                 >
                   <FolderOpen size={15} />
                 </button>
@@ -305,7 +329,7 @@ export function SettingsView() {
                   title="Rescan folder"
                   onClick={async () => {
                     toast(`Scanning ${lib.name}...`, 'info');
-                    await window.tanko.scanLibrary(lib.id, false);
+                    await window.akasha.scanLibrary(lib.id, false);
                     await refreshAll();
                     toast('Folder rescanned', 'success');
                   }}
@@ -314,10 +338,10 @@ export function SettingsView() {
                 </button>
                 <button
                   className="icon-btn icon-btn-sm"
-                  title="Remove folder from Tankō (files stay on disk)"
+                  title="Remove folder from Akasha (files stay on disk)"
                   style={{ color: 'var(--danger)' }}
                   onClick={async () => {
-                    await window.tanko.removeLibrary(lib.id);
+                    await window.akasha.removeLibrary(lib.id);
                     await refreshAll();
                     toast(`Removed "${lib.name}" from library`, 'info');
                   }}
@@ -354,7 +378,7 @@ export function SettingsView() {
               <button
                 className="btn btn-danger btn-sm"
                 onClick={async () => {
-                  await window.tanko.removeDemoLibrary();
+                  await window.akasha.removeDemoLibrary();
                   await refreshAll();
                   toast('Demo showcase removed', 'info');
                 }}
@@ -366,7 +390,7 @@ export function SettingsView() {
                 className="btn btn-secondary btn-sm"
                 onClick={async () => {
                   toast('Loading demo showcase...', 'info');
-                  await window.tanko.addDemoLibrary();
+                  await window.akasha.addDemoLibrary();
                   await refreshAll();
                   toast('Demo showcase loaded', 'success');
                 }}
@@ -431,6 +455,29 @@ export function SettingsView() {
             <option value="height">Fit Height</option>
             <option value="original">Original Size</option>
           </select>
+        </div>
+
+        <div className="settings-card">
+          <div>
+            <div className="settings-card-title">Auto-Slide Interval</div>
+            <div className="settings-card-desc">
+              Time in seconds before automatically advancing pages or scrolling in the reader (toggle with P)
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <input
+              type="range"
+              min={1}
+              max={60}
+              value={settings.autoSlideIntervalSec ?? 5}
+              onChange={(e) => updateSettings({ autoSlideIntervalSec: Number(e.target.value) })}
+              style={{ width: 130, accentColor: 'var(--accent)' }}
+              aria-label="Auto-slide interval in seconds"
+            />
+            <span style={{ minWidth: 34, textAlign: 'right', fontSize: 13, fontWeight: 600 }}>
+              {settings.autoSlideIntervalSec ?? 5}s
+            </span>
+          </div>
         </div>
 
         <div className="settings-card">
@@ -520,7 +567,7 @@ export function SettingsView() {
               className="btn btn-secondary btn-sm"
               onClick={async () => {
                 toast('Rebuilding covers...', 'info');
-                await window.tanko.rebuildCovers();
+                await window.akasha.rebuildCovers();
                 await refreshAll();
                 toast('Covers rebuilt', 'success');
               }}
@@ -530,7 +577,7 @@ export function SettingsView() {
             <button
               className="btn btn-subtle btn-sm"
               onClick={async () => {
-                await window.tanko.clearCache();
+                await window.akasha.clearCache();
                 await refreshAll();
                 toast('Cache cleared', 'info');
               }}
@@ -543,13 +590,13 @@ export function SettingsView() {
 
       {/* About */}
       <div className="settings-group">
-        <h2 className="settings-group-title">About Tankō</h2>
+        <h2 className="settings-group-title">About Akasha</h2>
         <div className="settings-card" style={{ alignItems: 'flex-start', gap: 16 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, minWidth: 0 }}>
-            <img src={appIcon} alt="Tankō" style={{ width: 52, height: 52, borderRadius: 12, flexShrink: 0 }} />
+            <img src={appIcon} alt="Akasha" style={{ width: 52, height: 52, borderRadius: 12, flexShrink: 0 }} />
             <div style={{ minWidth: 0 }}>
               <div className="settings-card-title" style={{ fontSize: 15.5, fontWeight: 700 }}>
-                Tankō v{systemInfo?.appVersion ?? '1.0.0'}
+                Akasha v{systemInfo?.appVersion ?? '1.0.0'}
               </div>
               <div className="settings-card-desc" style={{ marginTop: 2 }}>
                 Windows 11 manga & comic library and reader · Local archives (IMG, CBZ/ZIP, CBR/RAR, CB7/7Z, PDF) & Online discovery (AniList + MangaDex)
@@ -577,7 +624,7 @@ export function SettingsView() {
           <button
             className="btn btn-secondary btn-sm"
             style={{ flexShrink: 0 }}
-            onClick={() => window.tanko.openExternal('https://github.com/rgxjapan')}
+            onClick={() => window.akasha.openExternal('https://github.com/rgxjapan')}
             title="Open GitHub profile (github.com/rgxjapan)"
           >
             <ExternalLink size={14} /> GitHub (@rgxjapan)

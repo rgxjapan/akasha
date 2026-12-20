@@ -1,8 +1,8 @@
 {
-  "name": "tanko",
-  "productName": "Tankō",
-  "version": "2.0.0",
-  "description": "A native Windows 11 manga & comic library and reader powered by Rust + Tauri v2.",
+  "name": "akasha",
+  "productName": "Akasha",
+  "version": "5.3.0",
+  "description": "A native Windows manga & comic library and reader: the original Akasha interface on a Rust (Tauri v2) core.",
   "author": "rgxjapan (kawaiisenpai) <https://github.com/rgxjapan>",
   "homepage": "https://github.com/rgxjapan/tanko",
   "repository": {

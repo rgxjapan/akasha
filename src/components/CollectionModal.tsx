@@ -15,7 +15,7 @@ export function CollectionModal() {
   const freshSeries = series.find((x) => x.id === s.id) ?? s;
 
   const handleToggle = async (collectionId: number) => {
-    const added = await window.tanko.toggleSeriesInCollection(collectionId, s.id);
+    const added = await window.akasha.toggleSeriesInCollection(collectionId, s.id);
     await refreshAll();
     const col = collections.find((c) => c.id === collectionId);
     toast(
@@ -28,8 +28,8 @@ export function CollectionModal() {
     e.preventDefault();
     if (!newName.trim()) return;
     try {
-      const col = await window.tanko.createCollection(newName.trim(), '', newColor);
-      await window.tanko.toggleSeriesInCollection(col.id, s.id);
+      const col = await window.akasha.createCollection(newName.trim(), '', newColor);
+      await window.akasha.toggleSeriesInCollection(col.id, s.id);
       setNewName('');
       await refreshAll();
       toast(`Created "${col.name}" and added series`, 'success');

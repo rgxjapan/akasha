@@ -135,7 +135,7 @@ export function ContextMenu() {
         className="context-menu-item"
         onClick={async () => {
           closeContextMenu();
-          await window.tanko.markSeriesRead(s.id, !completed);
+          await window.akasha.markSeriesRead(s.id, !completed);
           await refreshAll();
           toast(completed ? 'Marked as unread' : 'Marked as completed', 'success');
         }}
@@ -147,7 +147,7 @@ export function ContextMenu() {
         className="context-menu-item"
         onClick={() => {
           closeContextMenu();
-          window.tanko.revealInExplorer(s.path);
+          window.akasha.revealInExplorer(s.path);
         }}
       >
         <FolderOpen size={14} />

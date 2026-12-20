@@ -28,7 +28,7 @@ export function CollectionsView() {
     e.preventDefault();
     if (!name.trim()) return;
     try {
-      await window.tanko.createCollection(name.trim(), description.trim(), color);
+      await window.akasha.createCollection(name.trim(), description.trim(), color);
       setName('');
       setDescription('');
       setShowCreate(false);
@@ -70,7 +70,7 @@ export function CollectionsView() {
           <button
             className="btn btn-danger"
             onClick={async () => {
-              await window.tanko.deleteCollection(activeCollection.id);
+              await window.akasha.deleteCollection(activeCollection.id);
               openCollection(null);
               await refreshAll();
               toast(`Deleted "${activeCollection.name}"`, 'info');

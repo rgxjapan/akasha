@@ -1,427 +1,486 @@
-use crate::archive::{is_image_name, list_chapter_pages, nat_cmp, parse_comic_info, read_chapter_page};
+//! Library discovery and scanning. A faithful port of v1 electron/scanner.ts.
+
+use crate::archive::{
+    clean_title, clear_archive_caches, detect_chapters_in_page_list, format_from_name, is_archive_or_pdf_name,
+    is_image_name, list_chapter_pages, nat_cmp, parse_chapter_number, parse_comic_info, read_chapter_page,
+    ParsedComicInfo,
+};
 use crate::cache::CacheManager;
-use crate::db::TankoDb;
+use crate::db::{AkashaDb, UpsertChapterInput, UpsertSeriesInput};
 use crate::models::{LibraryFolder, ScanProgress};
-use crate::nsfw::detect_nsfw;
-use once_cell::sync::Lazy;
-use regex::Regex;
+use crate::nsfw::{detect_nsfw, NsfwCheckInput};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{AppHandle, Emitter};
 
 static SCANNING: AtomicBool = AtomicBool::new(false);
 
-static RE_VOL_CH: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:vol\.?|v)\s*(\d+(?:\.\d+)?)\s*(?:ch\.?|c|chapter|ep\.?|#)?\s*(\d+(?:\.\d+)?)?").unwrap()
-});
-static RE_CH: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)(?:chapter|ch\.?|episode|ep\.?|issue|part|#)\s*(\d+(?:\.\d+)?)").unwrap()
-});
-static RE_TRAILING_NUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"(\d+(?:\.\d+)?)\s*$").unwrap());
+pub type ProgressFn<'a> = &'a (dyn Fn(ScanProgress) + Send + Sync);
 
 pub fn is_scanning() -> bool {
     SCANNING.load(Ordering::SeqCst)
 }
 
-pub fn format_from_ext(path: &Path) -> Option<&'static str> {
-    let ext = path.extension()?.to_str()?.to_lowercase();
-    match ext.as_str() {
-        "cbz" | "zip" => Some("cbz"),
-        "cbr" | "rar" => Some("cbr"),
-        "cb7" | "7z" => Some("cb7"),
-        "pdf" => Some("pdf"),
-        _ => None,
-    }
+const COVER_FILENAMES: &[&str] = &[
+    "cover.jpg",
+    "cover.jpeg",
+    "cover.png",
+    "cover.webp",
+    "folder.jpg",
+    "folder.jpeg",
+    "folder.png",
+    "poster.jpg",
+    "poster.png",
+];
+
+#[derive(Debug, Clone)]
+pub struct DiscoveredChapter {
+    pub path: String,
+    pub title: String,
+    pub format: &'static str,
+    pub file_size: i64,
+    pub volume_hint: Option<f64>,
 }
 
-fn parse_chapter_nums(name: &str) -> (Option<f64>, Option<f64>) {
-    if let Some(cap) = RE_CH.captures(name) {
-        let ch = cap.get(1).and_then(|m| m.as_str().parse::<f64>().ok());
-        let vol = RE_VOL_CH
-            .captures(name)
-            .and_then(|v| v.get(1))
-            .and_then(|m| m.as_str().parse::<f64>().ok());
-        return (ch, vol);
-    }
-    if let Some(cap) = RE_VOL_CH.captures(name) {
-        let vol = cap.get(1).and_then(|m| m.as_str().parse::<f64>().ok());
-        let ch = cap.get(2).and_then(|m| m.as_str().parse::<f64>().ok());
-        return (ch, vol);
-    }
-    if let Some(cap) = RE_TRAILING_NUM.captures(name) {
-        let ch = cap.get(1).and_then(|m| m.as_str().parse::<f64>().ok());
-        return (ch, None);
-    }
-    (None, None)
+#[derive(Debug, Clone)]
+pub struct DiscoveredSeries {
+    pub path: String,
+    pub title: String,
+    pub cover_file: Option<PathBuf>,
+    pub comic_info_file: Option<PathBuf>,
+    pub chapters: Vec<DiscoveredChapter>,
 }
 
-#[derive(Clone)]
-struct DiscoveredChapter {
-    title: String,
-    number: Option<f64>,
-    volume: Option<f64>,
-    path: String,
-    format: String,
-    page_count: i64,
-    file_size: i64,
-    comic_info_xml: Option<String>,
-    first_page_name: Option<String>,
+struct DirEntryInfo {
+    name: String,
+    path: PathBuf,
+    is_file: bool,
+    is_dir: bool,
 }
 
-struct DiscoveredSeries {
-    title: String,
-    path: String,
-    chapters: Vec<DiscoveredChapter>,
-    local_cover_file: Option<PathBuf>,
-}
-
-fn dir_has_direct_images(dir: &Path) -> bool {
-    fs::read_dir(dir)
-        .ok()
-        .map(|rd| {
-            rd.flatten()
-                .any(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false) && is_image_name(&e.file_name().to_string_lossy()))
-        })
-        .unwrap_or(false)
-}
-
-fn collect_chapters_in_dir(dir: &Path, out: &mut Vec<DiscoveredChapter>, local_cover: &mut Option<PathBuf>) {
-    let Ok(rd) = fs::read_dir(dir) else { return };
-    let mut entries: Vec<_> = rd.flatten().collect();
-    entries.sort_by(|a, b| nat_cmp(&a.file_name().to_string_lossy(), &b.file_name().to_string_lossy()));
-
-    for entry in entries {
+/// Visible entries of a directory in natural order. Follows symlinks / junctions like fs.stat would.
+fn read_entries(dir: &Path) -> std::io::Result<Vec<DirEntryInfo>> {
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir)?.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
+        let path = entry.path();
+        let Ok(meta) = fs::metadata(&path) else { continue };
+        out.push(DirEntryInfo { name, path, is_file: meta.is_file(), is_dir: meta.is_dir() });
+    }
+    out.sort_by(|a, b| nat_cmp(&a.name, &b.name));
+    Ok(out)
+}
+
+fn file_size(path: &Path) -> i64 {
+    fs::metadata(path).map(|m| m.len() as i64).unwrap_or(0)
+}
+
+/// Total size of the files directly inside a folder chapter.
+fn dir_size(dir: &Path) -> i64 {
+    read_entries(dir)
+        .map(|entries| entries.iter().filter(|e| e.is_file).map(|e| file_size(&e.path)).sum())
+        .unwrap_or(0)
+}
+
+struct Collected {
+    chapters: Vec<DiscoveredChapter>,
+    cover_file: Option<PathBuf>,
+    comic_info_file: Option<PathBuf>,
+}
+
+fn collect_chapters_in_series_dir(series_dir: &Path, depth: usize, volume_hint: Option<f64>) -> std::io::Result<Collected> {
+    let entries = read_entries(series_dir)?;
+    let mut chapters: Vec<DiscoveredChapter> = Vec::new();
+    let mut cover_file: Option<PathBuf> = None;
+    let mut comic_info_file: Option<PathBuf> = None;
+    let mut direct_images = 0usize;
+
+    for entry in &entries {
+        if entry.name.starts_with('.') {
             continue;
         }
-        let path = entry.path();
-        let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_file() {
-            let lower = name.to_lowercase();
-            if lower.starts_with("cover.") && is_image_name(&name) && local_cover.is_none() {
-                *local_cover = Some(path);
-                continue;
-            }
-            if let Some(fmt) = format_from_ext(&path) {
-                let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| name.clone());
-                let (ch, vol) = parse_chapter_nums(&stem);
-                let file_size = fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
-                let (page_count, comic_info_xml, first_page_name) = if fmt == "pdf" {
-                    (0, None, None)
-                } else {
-                    let info = list_chapter_pages(fmt, &path.to_string_lossy());
-                    (info.pages.len() as i64, info.comic_info_xml, info.pages.into_iter().next())
-                };
-                out.push(DiscoveredChapter {
-                    title: stem,
-                    number: ch,
-                    volume: vol,
-                    path: path.to_string_lossy().to_string(),
-                    format: fmt.to_string(),
-                    page_count,
-                    file_size,
-                    comic_info_xml,
-                    first_page_name,
+        if entry.is_file {
+            let lower = entry.name.to_lowercase();
+            if depth == 0 && COVER_FILENAMES.contains(&lower.as_str()) {
+                if cover_file.is_none() {
+                    cover_file = Some(entry.path.clone());
+                }
+            } else if depth == 0 && lower == "comicinfo.xml" {
+                comic_info_file = Some(entry.path.clone());
+            } else if is_image_name(&entry.name) {
+                direct_images += 1;
+            } else if let Some(format) = format_from_name(&entry.name) {
+                let parsed = parse_chapter_number(&entry.name);
+                chapters.push(DiscoveredChapter {
+                    path: entry.path.to_string_lossy().to_string(),
+                    title: clean_title(&entry.name),
+                    format,
+                    file_size: file_size(&entry.path),
+                    volume_hint: parsed.volume.or(volume_hint),
                 });
             }
-        } else if ft.is_dir() {
-            if dir_has_direct_images(&path) {
-                let info = list_chapter_pages("folder", &path.to_string_lossy());
-                if !info.pages.is_empty() {
-                    let (ch, vol) = parse_chapter_nums(&name);
-                    out.push(DiscoveredChapter {
-                        title: name,
-                        number: ch,
-                        volume: vol,
-                        path: path.to_string_lossy().to_string(),
-                        format: "folder".to_string(),
-                        page_count: info.pages.len() as i64,
-                        file_size: 0,
-                        comic_info_xml: info.comic_info_xml,
-                        first_page_name: info.pages.into_iter().next(),
-                    });
+        } else if entry.is_dir && depth < 2 {
+            let sub_entries = read_entries(&entry.path).unwrap_or_default();
+            let has_direct_images = sub_entries.iter().any(|se| se.is_file && is_image_name(&se.name));
+            let has_nested_media = sub_entries
+                .iter()
+                .any(|se| (se.is_file && is_archive_or_pdf_name(&se.name)) || (se.is_dir && !se.name.starts_with('.')));
+
+            if has_direct_images {
+                let parsed = parse_chapter_number(&entry.name);
+                chapters.push(DiscoveredChapter {
+                    path: entry.path.to_string_lossy().to_string(),
+                    title: clean_title(&entry.name),
+                    format: "folder",
+                    file_size: dir_size(&entry.path),
+                    volume_hint: parsed.volume.or(volume_hint),
+                });
+            } else if has_nested_media {
+                // Likely a volume folder (e.g. "Volume 01/Ch 01.cbz")
+                let parsed_vol = parse_chapter_number(&entry.name);
+                if let Ok(nested) =
+                    collect_chapters_in_series_dir(&entry.path, depth + 1, parsed_vol.volume.or(parsed_vol.number).or(volume_hint))
+                {
+                    chapters.extend(nested.chapters);
+                }
+            }
+        }
+    }
+
+    // A series folder that holds images directly (and no child chapters) is a single-chapter series.
+    if chapters.is_empty() && direct_images > 0 {
+        chapters.push(DiscoveredChapter {
+            path: series_dir.to_string_lossy().to_string(),
+            title: "Chapter 1".to_string(),
+            format: "folder",
+            file_size: dir_size(series_dir),
+            volume_hint: None,
+        });
+    }
+
+    chapters.sort_by(|a, b| nat_cmp(&a.path, &b.path));
+    Ok(Collected { chapters, cover_file, comic_info_file })
+}
+
+pub fn discover_library(library_path: &Path) -> std::io::Result<Vec<DiscoveredSeries>> {
+    let mut discovered = Vec::new();
+    for entry in read_entries(library_path)? {
+        if entry.name.starts_with('.') {
+            continue;
+        }
+        if entry.is_dir {
+            let result = collect_chapters_in_series_dir(&entry.path, 0, None)?;
+            if !result.chapters.is_empty() {
+                discovered.push(DiscoveredSeries {
+                    path: entry.path.to_string_lossy().to_string(),
+                    title: clean_title(&entry.name),
+                    cover_file: result.cover_file,
+                    comic_info_file: result.comic_info_file,
+                    chapters: result.chapters,
+                });
+            }
+        } else if entry.is_file {
+            if let Some(format) = format_from_name(&entry.name) {
+                let path = entry.path.to_string_lossy().to_string();
+                discovered.push(DiscoveredSeries {
+                    path: path.clone(),
+                    title: clean_title(&entry.name),
+                    cover_file: None,
+                    comic_info_file: None,
+                    chapters: vec![DiscoveredChapter {
+                        path,
+                        title: clean_title(&entry.name),
+                        format,
+                        file_size: file_size(&entry.path),
+                        volume_hint: None,
+                    }],
+                });
+            }
+        }
+    }
+    Ok(discovered)
+}
+
+fn progress_event(phase: &str, lib: Option<&LibraryFolder>, current: usize, total: usize) -> ScanProgress {
+    ScanProgress {
+        phase: phase.to_string(),
+        library_id: lib.map(|l| l.id),
+        library_name: lib.map(|l| l.name.clone()),
+        current,
+        total,
+        item: None,
+        error: None,
+    }
+}
+
+fn scan_library_inner(
+    db: &AkashaDb,
+    cache: &CacheManager,
+    library: &LibraryFolder,
+    force_covers: bool,
+    progress: ProgressFn<'_>,
+) -> Result<usize, String> {
+    let discovered = discover_library(Path::new(&library.path)).map_err(|e| e.to_string())?;
+    let total = discovered.len();
+    let mut seen_series_paths: HashSet<&str> = HashSet::new();
+    let auto_detect_nsfw = db.get_settings().auto_detect_nsfw;
+
+    for (idx, ds) in discovered.iter().enumerate() {
+        seen_series_paths.insert(ds.path.as_str());
+        progress(ScanProgress { item: Some(ds.title.clone()), ..progress_event("scanning", Some(library), idx + 1, total) });
+
+        // Optional ComicInfo.xml at the series root, else inside the first chapter
+        let mut comic_info: Option<ParsedComicInfo> = ds
+            .comic_info_file
+            .as_ref()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|xml| parse_comic_info(&xml));
+        if comic_info.is_none() {
+            if let Some(first) = ds.chapters.first().filter(|c| c.format != "pdf") {
+                comic_info = list_chapter_pages(first.format, &first.path)
+                    .comic_info_xml
+                    .and_then(|xml| parse_comic_info(&xml));
+            }
+        }
+        let ci = comic_info.unwrap_or_default();
+        let title = ci.series.clone().filter(|s| !s.is_empty()).unwrap_or_else(|| ds.title.clone());
+
+        let chapter_titles: Vec<String> = ds.chapters.iter().map(|c| c.title.clone()).collect();
+        let chapter_paths: Vec<String> = ds.chapters.iter().map(|c| c.path.clone()).collect();
+        let is_nsfw = auto_detect_nsfw
+            && detect_nsfw(&NsfwCheckInput {
+                title: Some(&title),
+                series_path: Some(&ds.path),
+                library_name: Some(&library.name),
+                chapter_titles: &chapter_titles,
+                chapter_paths: &chapter_paths,
+                genres: &ci.genres,
+                tags: &ci.tags,
+                publisher: ci.publisher.as_deref(),
+                age_rating: ci.age_rating.as_deref(),
+                web: ci.web.as_deref(),
+                synopsis: ci.summary.as_deref(),
+            });
+
+        let series_id = db.upsert_series(&UpsertSeriesInput {
+            library_id: library.id,
+            path: &ds.path,
+            title: &title,
+            author: ci.writer.as_deref(),
+            artist: ci.penciller.as_deref().or(ci.inker.as_deref()),
+            publisher: ci.publisher.as_deref(),
+            year: ci.year,
+            synopsis: ci.summary.as_deref(),
+            genres: &ci.genres,
+            tags: &ci.tags,
+            is_nsfw,
+            reading_direction: if ci.manga { Some("rtl") } else { None },
+        })?;
+
+        let mut seen_chapter_keys: HashSet<String> = HashSet::new();
+        let mut seen_archive_paths: HashSet<&str> = HashSet::new();
+        let mut first_chapter_cover: Option<String> = None;
+        let mut sort_idx = 0i64;
+
+        for (i, ch) in ds.chapters.iter().enumerate() {
+            seen_archive_paths.insert(ch.path.as_str());
+            let parsed = parse_chapter_number(&ch.title);
+            // PDFs are opened and counted by the renderer (pdf.js), exactly as in v1.
+            let pages: Vec<String> = if ch.format == "pdf" {
+                Vec::new()
+            } else {
+                list_chapter_pages(ch.format, &ch.path).pages
+            };
+
+            // Does a single archive bundle several chapters (Ch 1, Ch 2, ...)?
+            let archive_slices = if ch.format != "pdf" && ch.format != "folder" && pages.len() >= 4 {
+                detect_chapters_in_page_list(&pages).filter(|s| s.len() >= 2)
+            } else {
+                None
+            };
+
+            let mut primary_chapter_id: Option<i64> = None;
+            if let Some(slices) = archive_slices {
+                for sl in &slices {
+                    let approx_size =
+                        ((ch.file_size as f64) * (sl.page_count as f64) / (pages.len().max(1) as f64)).round() as i64;
+                    let cid = db.upsert_chapter(&UpsertChapterInput {
+                        series_id,
+                        title: &sl.title,
+                        number: sl.number,
+                        volume: sl.volume.or(ch.volume_hint),
+                        path: &ch.path,
+                        sub_key: &sl.sub_key,
+                        page_start: Some(sl.page_start),
+                        page_end: Some(sl.page_end),
+                        format: ch.format,
+                        page_count: sl.page_count,
+                        file_size: approx_size,
+                        sort_order: sort_idx,
+                    })?;
+                    sort_idx += 1;
+                    seen_chapter_keys.insert(format!("{}::{}", ch.path, sl.sub_key));
+                    primary_chapter_id.get_or_insert(cid);
                 }
             } else {
-                collect_chapters_in_dir(&path, out, local_cover);
-            }
-        }
-    }
-}
+                // Keep virtual chapters already split by PDF outline, the visual detector or compound codes
+                let existing_splits: Vec<String> = db
+                    .get_chapter_paths_for_series(series_id)
+                    .into_iter()
+                    .filter(|r| {
+                        r.path == ch.path
+                            && (r.sub_key.starts_with("pdf:") || r.sub_key.starts_with("vis:") || r.sub_key.starts_with("api:"))
+                    })
+                    .map(|r| r.sub_key)
+                    .collect();
 
-fn discover_series(root: &Path) -> Vec<DiscoveredSeries> {
-    let mut results = Vec::new();
-    let Ok(rd) = fs::read_dir(root) else { return results };
-    let mut entries: Vec<_> = rd.flatten().collect();
-    entries.sort_by(|a, b| nat_cmp(&a.file_name().to_string_lossy(), &b.file_name().to_string_lossy()));
-
-    for entry in entries {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
-            continue;
-        }
-        let path = entry.path();
-        let Ok(ft) = entry.file_type() else { continue };
-        if ft.is_dir() {
-            let mut chapters = Vec::new();
-            let mut local_cover = None;
-            if dir_has_direct_images(&path) {
-                // Check if this folder is a one-shot series of direct images
-                let info = list_chapter_pages("folder", &path.to_string_lossy());
-                if !info.pages.is_empty() {
-                    chapters.push(DiscoveredChapter {
-                        title: name.clone(),
-                        number: Some(1.0),
-                        volume: None,
-                        path: path.to_string_lossy().to_string(),
-                        format: "folder".to_string(),
-                        page_count: info.pages.len() as i64,
-                        file_size: 0,
-                        comic_info_xml: info.comic_info_xml,
-                        first_page_name: info.pages.into_iter().next(),
-                    });
-                }
-            }
-            collect_chapters_in_dir(&path, &mut chapters, &mut local_cover);
-            if !chapters.is_empty() {
-                chapters.sort_by(|a, b| match (a.number, b.number) {
-                    (Some(na), Some(nb)) if (na - nb).abs() > f64::EPSILON => na.partial_cmp(&nb).unwrap_or(std::cmp::Ordering::Equal),
-                    _ => nat_cmp(&a.title, &b.title),
-                });
-                results.push(DiscoveredSeries {
-                    title: name,
-                    path: path.to_string_lossy().to_string(),
-                    chapters,
-                    local_cover_file: local_cover,
-                });
-            }
-        } else if ft.is_file() {
-            if let Some(fmt) = format_from_ext(&path) {
-                let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| name.clone());
-                let file_size = fs::metadata(&path).map(|m| m.len() as i64).unwrap_or(0);
-                let (page_count, comic_info_xml, first_page_name) = if fmt == "pdf" {
-                    (0, None, None)
+                if existing_splits.len() >= 2 {
+                    for sub_key in existing_splits {
+                        seen_chapter_keys.insert(format!("{}::{}", ch.path, sub_key));
+                    }
                 } else {
-                    let info = list_chapter_pages(fmt, &path.to_string_lossy());
-                    (info.pages.len() as i64, info.comic_info_xml, info.pages.into_iter().next())
-                };
-                results.push(DiscoveredSeries {
-                    title: stem.clone(),
-                    path: path.to_string_lossy().to_string(),
-                    chapters: vec![DiscoveredChapter {
-                        title: stem,
-                        number: Some(1.0),
-                        volume: None,
-                        path: path.to_string_lossy().to_string(),
-                        format: fmt.to_string(),
-                        page_count,
-                        file_size,
-                        comic_info_xml,
-                        first_page_name,
-                    }],
-                    local_cover_file: None,
-                });
+                    let cid = db.upsert_chapter(&UpsertChapterInput {
+                        series_id,
+                        title: &ch.title,
+                        number: parsed.number,
+                        volume: parsed.volume.or(ch.volume_hint),
+                        path: &ch.path,
+                        sub_key: "",
+                        page_start: None,
+                        page_end: None,
+                        format: ch.format,
+                        page_count: pages.len() as i64,
+                        file_size: ch.file_size,
+                        sort_order: sort_idx,
+                    })?;
+                    sort_idx += 1;
+                    seen_chapter_keys.insert(format!("{}::", ch.path));
+                    primary_chapter_id = Some(cid);
+                }
             }
-        }
-    }
 
-    results
-}
-
-fn emit_progress(app: &AppHandle, progress: ScanProgress) {
-    let _ = app.emit("scan:progress", progress);
-}
-
-pub fn scan_library_sync(app: &AppHandle, db: &TankoDb, cache: &CacheManager, lib: &LibraryFolder, force_covers: bool) {
-    let root = Path::new(&lib.path);
-    if !root.exists() {
-        return;
-    }
-
-    emit_progress(
-        app,
-        ScanProgress {
-            phase: "scanning".to_string(),
-            library_id: Some(lib.id),
-            library_name: Some(lib.name.clone()),
-            current: 0,
-            total: 1,
-            item: Some(lib.name.clone()),
-            error: None,
-        },
-    );
-
-    let discovered = discover_series(root);
-    let total = discovered.len();
-    let settings = db.get_settings();
-    let mut seen_paths = HashSet::new();
-
-    for (idx, ds) in discovered.into_iter().enumerate() {
-        seen_paths.insert(ds.path.clone());
-        emit_progress(
-            app,
-            ScanProgress {
-                phase: "scanning".to_string(),
-                library_id: Some(lib.id),
-                library_name: Some(lib.name.clone()),
-                current: idx + 1,
-                total: total.max(1),
-                item: Some(ds.title.clone()),
-                error: None,
-            },
-        );
-
-        let mut author = String::new();
-        let mut artist = String::new();
-        let mut publisher = String::new();
-        let mut year = None;
-        let mut synopsis = String::new();
-        let mut genres = Vec::new();
-        let mut tags = Vec::new();
-        let mut direction: Option<String> = None;
-
-        for ch in &ds.chapters {
-            if let Some(xml) = &ch.comic_info_xml {
-                if let Some(ci) = parse_comic_info(xml) {
-                    if author.is_empty() {
-                        if let Some(w) = ci.writer { author = w; }
-                    }
-                    if artist.is_empty() {
-                        if let Some(p) = ci.penciller { artist = p; }
-                    }
-                    if publisher.is_empty() {
-                        if let Some(pub_) = ci.publisher { publisher = pub_; }
-                    }
-                    if year.is_none() { year = ci.year; }
-                    if synopsis.is_empty() {
-                        if let Some(s) = ci.summary { synopsis = s; }
-                    }
-                    if genres.is_empty() && !ci.genres.is_empty() { genres = ci.genres; }
-                    if tags.is_empty() && !ci.tags.is_empty() { tags = ci.tags; }
-                    if direction.is_none() {
-                        if let Some(m) = ci.manga {
-                            if m.eq_ignore_ascii_case("YesAndRightToLeft") {
-                                direction = Some("rtl".to_string());
-                            } else if m.eq_ignore_ascii_case("No") {
-                                direction = Some("ltr".to_string());
-                            }
+            // Cover from the first page of the first chapter / archive
+            if let (0, false, Some(first_page), Some(cid)) = (i, ch.format == "pdf", pages.first(), primary_chapter_id) {
+                let existing_cover = db.get_series_by_path(&ds.path).and_then(|s| s.cover_path);
+                let needs_cover = force_covers || !existing_cover.as_deref().is_some_and(|p| Path::new(p).exists());
+                if needs_cover {
+                    let cover_key = format!("chapter:{}", ch.path);
+                    let target = cache.cover_file_path(&cover_key);
+                    if force_covers || !target.exists() {
+                        if let Some(saved) = read_chapter_page(ch.format, &ch.path, first_page)
+                            .and_then(|bytes| cache.save_cover_from_buffer(&cover_key, &bytes, 480))
+                        {
+                            db.update_chapter_cover(cid, Some(&saved));
+                            first_chapter_cover = Some(saved);
                         }
+                    } else {
+                        let existing = target.to_string_lossy().to_string();
+                        db.update_chapter_cover(cid, Some(&existing));
+                        first_chapter_cover = Some(existing);
                     }
                 }
             }
         }
 
-        let ch_titles: Vec<String> = ds.chapters.iter().map(|c| c.title.clone()).collect();
-        let is_nsfw = if settings.auto_detect_nsfw {
-            detect_nsfw(&ds.title, &ds.path, &genres, &tags, &synopsis, &ch_titles)
-        } else {
-            false
-        };
-
-        let Ok((series_id, custom_cover)) = db.upsert_series_from_scan(
-            lib.id,
-            &ds.title,
-            &ds.path,
-            &author,
-            &artist,
-            &publisher,
-            year,
-            &synopsis,
-            &genres,
-            &tags,
-            is_nsfw,
-            direction.as_deref(),
-        ) else {
-            continue;
-        };
-
-        for (cidx, ch) in ds.chapters.iter().enumerate() {
-            let _ = db.upsert_chapter_from_scan(
-                series_id,
-                &ch.title,
-                ch.number,
-                ch.volume,
-                &ch.path,
-                "",
-                &ch.format,
-                ch.page_count,
-                ch.file_size,
-                cidx as i64,
-            );
+        // Drop chapters that vanished from disk (or unsplit placeholders replaced by virtual chapters)
+        for ec in db.get_chapter_paths_for_series(series_id) {
+            let key = format!("{}::{}", ec.path, ec.sub_key);
+            if !seen_chapter_keys.contains(&key) || !seen_archive_paths.contains(ec.path.as_str()) {
+                db.delete_chapter_by_id(ec.id);
+            }
         }
 
-        // Cover extraction (only if missing or force_covers, and not custom_cover)
-        let existing_cover = db.get_series_by_id(series_id).and_then(|s| s.cover_path);
-        let need_cover = !custom_cover
-            && (force_covers || existing_cover.as_ref().map(|p| !Path::new(p).exists()).unwrap_or(true));
-
-        if need_cover {
-            let mut saved_cover: Option<String> = None;
-            if let Some(cover_file) = &ds.local_cover_file {
-                if let Ok(bytes) = fs::read(cover_file) {
-                    saved_cover = cache.save_cover_bytes(&format!("series-{series_id}"), &bytes);
-                }
-            }
-            if saved_cover.is_none() {
-                for ch in &ds.chapters {
-                    if ch.format == "pdf" {
-                        continue;
-                    }
-                    if let Some(page_name) = &ch.first_page_name {
-                        if let Some(bytes) = read_chapter_page(&ch.format, &ch.path, page_name) {
-                            saved_cover = cache.save_cover_bytes(&format!("series-{series_id}"), &bytes);
-                            if saved_cover.is_some() {
-                                break;
-                            }
-                        }
+        // Series cover: prefer an explicit cover.jpg unless the user picked a custom cover
+        if let Some(meta) = db.get_series_by_path(&ds.path) {
+            if !meta.custom_cover || force_covers {
+                let current_ok = meta.cover_path.as_deref().is_some_and(|p| Path::new(p).exists());
+                if force_covers || !current_ok {
+                    let explicit = ds
+                        .cover_file
+                        .as_ref()
+                        .and_then(|f| fs::read(f).ok())
+                        .and_then(|raw| cache.save_cover_from_buffer(&format!("series-cover:{}", ds.path), &raw, 520));
+                    if let Some(cover) = explicit.or(first_chapter_cover) {
+                        db.update_series_cover(series_id, Some(&cover), false);
                     }
                 }
-            }
-            if let Some(cp) = saved_cover {
-                db.update_series_cover(series_id, Some(&cp), false);
             }
         }
     }
 
-    db.mark_library_scanned(lib.id);
+    // Drop series that no longer exist in this library folder
+    for es in db.get_series_paths_in_library(library.id) {
+        if !seen_series_paths.contains(es.path.as_str()) {
+            db.delete_series_by_id(es.id);
+        }
+    }
+
+    db.mark_library_scanned(library.id);
+    Ok(total)
 }
 
-pub fn scan_all_libraries_sync(app: &AppHandle, db: &TankoDb, cache: &CacheManager, force_covers: bool) {
+/// Scans one library. With emit_done the "done" / "error" phases are reported too (single-library
+/// scans); scan_all passes false and reports one final "done" itself.
+pub fn scan_library(
+    db: &AkashaDb,
+    cache: &CacheManager,
+    library: &LibraryFolder,
+    force_covers: bool,
+    emit_done: bool,
+    progress: ProgressFn<'_>,
+) -> Result<(), String> {
+    if !Path::new(&library.path).exists() {
+        progress(ScanProgress {
+            error: Some(format!("Folder not found: {}", library.path)),
+            ..progress_event("error", Some(library), 0, 0)
+        });
+        return Ok(());
+    }
+
+    let owns_scan_flag = !SCANNING.swap(true, Ordering::SeqCst);
+    progress(progress_event("starting", Some(library), 0, 0));
+    let result = scan_library_inner(db, cache, library, force_covers, progress);
+    if owns_scan_flag {
+        SCANNING.store(false, Ordering::SeqCst);
+    }
+
+    match result {
+        Ok(total) => {
+            if emit_done {
+                progress(progress_event("done", Some(library), total, total));
+            }
+            Ok(())
+        }
+        Err(err) => {
+            if emit_done {
+                progress(ScanProgress { error: Some(err), ..progress_event("error", Some(library), 0, 0) });
+                Ok(())
+            } else {
+                Err(err)
+            }
+        }
+    }
+}
+
+/// Scans every library. Returns false (and does nothing) when a scan is already running.
+pub fn scan_all(db: &AkashaDb, cache: &CacheManager, force_covers: bool, progress: ProgressFn<'_>) -> bool {
     if SCANNING.swap(true, Ordering::SeqCst) {
-        return;
+        return false;
     }
-    emit_progress(
-        app,
-        ScanProgress {
-            phase: "starting".to_string(),
-            library_id: None,
-            library_name: None,
-            current: 0,
-            total: 0,
-            item: None,
-            error: None,
-        },
-    );
-
-    let libs = db.get_libraries();
-    for lib in &libs {
-        scan_library_sync(app, db, cache, lib, force_covers);
+    clear_archive_caches();
+    let libraries = db.get_libraries();
+    let mut failure: Option<String> = None;
+    for lib in &libraries {
+        if let Err(err) = scan_library(db, cache, lib, force_covers, false, progress) {
+            failure = Some(err);
+            break;
+        }
     }
-
-    emit_progress(
-        app,
-        ScanProgress {
-            phase: "done".to_string(),
-            library_id: None,
-            library_name: None,
-            current: 1,
-            total: 1,
-            item: None,
-            error: None,
-        },
-    );
-    let _ = app.emit("library:changed", ());
     SCANNING.store(false, Ordering::SeqCst);
+    match failure {
+        Some(err) => progress(ScanProgress { error: Some(err), ..progress_event("error", None, 0, 0) }),
+        None => progress(progress_event("done", None, libraries.len(), libraries.len())),
+    }
+    true
 }

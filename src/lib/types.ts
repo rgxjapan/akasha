@@ -142,6 +142,8 @@ export interface AppSettings {
   showUnreadBadges: boolean;
   showNsfw: boolean;
   showOnlineNsfw: boolean;
+  panicHotkey: string;
+  autoSlideIntervalSec: number;
   onlineLanguage: 'prefer_en' | 'en' | 'all';
   appMode: 'local' | 'online';
   autoDetectNsfw: boolean;
@@ -302,7 +304,7 @@ export interface SystemInfo {
   demoLibraryPath: string | null;
 }
 
-export interface TankoApi {
+export interface AkashaApi {
   getSystemInfo: () => Promise<SystemInfo>;
   setTitleBarTheme: (isDark: boolean) => Promise<void>;
   toggleFullscreen: () => Promise<boolean>;
@@ -498,6 +500,6 @@ export type OnlineNavRoute =
 
 declare global {
   interface Window {
-    tanko: TankoApi;
+    akasha: AkashaApi;
   }
 }

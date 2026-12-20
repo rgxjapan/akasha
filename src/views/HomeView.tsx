@@ -57,7 +57,7 @@ export function HomeView() {
       <div className="view-container">
         <EmptyState
           icon={<BookOpen size={30} />}
-          title="Welcome to Tankō"
+          title="Welcome to Akasha"
           description="Your clean, native Windows 11 manga & comic library. Add a local folder containing image chapters, CBZ, CBR, CB7, or PDF files to get started."
           action={
             <div style={{ display: 'flex', gap: 10 }}>
@@ -70,7 +70,7 @@ export function HomeView() {
                   className="btn btn-secondary btn-lg"
                   onClick={async () => {
                     toast('Loading demo showcase...', 'info');
-                    await window.tanko.addDemoLibrary();
+                    await window.akasha.addDemoLibrary();
                     await refreshAll();
                     toast('Demo library ready', 'success');
                   }}

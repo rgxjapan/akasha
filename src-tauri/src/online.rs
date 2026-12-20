@@ -1,27 +1,38 @@
-use crate::archive::write_cbz_archive;
+//! Online discovery (AniList) and reading (MangaDex). A faithful port of v1 electron/online.ts.
+
 use crate::models::{
-    OnlineBrowseParams, OnlineBrowseResult, OnlineChapter, OnlineMangaDetail, OnlineMangaItem,
-    OnlineReaderPage, OnlineReaderPayload,
+    OnlineBrowseParams, OnlineBrowseResult, OnlineChapter, OnlineMangaDetail, OnlineMangaItem, OnlineReaderPage,
+    OnlineReaderPayload,
+};
+use crate::util::{
+    anilist_rating, get_json, leading_float, object_strings, post_json, strip_html, akasha_url, title_similarity,
+    unique_in_order, with_query, USER_AGENT,
 };
 use once_cell::sync::Lazy;
 use regex::Regex;
 use reqwest::Client;
+use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Emitter};
+use std::time::Duration;
+use tokio::sync::OnceCell;
+
+const MANGADEX_API: &str = "https://api.mangadex.org";
+const ANILIST_API: &str = "https://graphql.anilist.co";
+const TIMEOUT_MS: u64 = 12_000;
+const RETRIES: u32 = 2;
 
 pub const ANILIST_GENRES: &[&str] = &[
     "Action",
     "Adventure",
     "Comedy",
     "Drama",
-    "Ecchi",
     "Fantasy",
     "Horror",
     "Mahou Shoujo",
     "Mecha",
-    "Music",
     "Mystery",
     "Psychological",
     "Romance",
@@ -32,57 +43,41 @@ pub const ANILIST_GENRES: &[&str] = &[
     "Thriller",
 ];
 
-static RE_HTML: Lazy<Regex> = Lazy::new(|| Regex::new(r"<[^>]+>").unwrap());
-static RE_SANITIZE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"[<>:"/\\|?*\x00-\x1f]"#).unwrap());
-
+/// Only cover / page hosts we actually load from may go through the image proxy.
 pub fn is_allowed_online_image_url(raw_url: &str) -> bool {
-    let Ok(parsed) = reqwest::Url::parse(raw_url) else {
-        return false;
-    };
-    if parsed.scheme() != "https" && parsed.scheme() != "http" {
+    let Ok(parsed) = reqwest::Url::parse(raw_url) else { return false };
+    if parsed.scheme() != "https" {
         return false;
     }
-    let Some(host) = parsed.host_str() else {
-        return false;
-    };
-    let h = host.to_ascii_lowercase();
-    h == "s4.anilist.co"
-        || h.ends_with(".anilist.co")
-        || h == "uploads.mangadex.org"
-        || h.ends_with(".mangadex.org")
-        || h.ends_with(".mangadex.network")
+    let Some(host) = parsed.host_str().map(str::to_lowercase) else { return false };
+    host == "uploads.mangadex.org" || host == "s4.anilist.co" || host.ends_with(".mangadex.network")
 }
 
-pub fn online_img_proxy_url(raw: Option<String>) -> Option<String> {
-    raw.map(|u| format!("http://tanko.localhost/online-img?url={}", urlencoding::encode(&u)))
+pub fn proxy_online_image_url(raw_url: Option<&str>) -> Option<String> {
+    let raw = raw_url.filter(|u| !u.is_empty() && is_allowed_online_image_url(u))?;
+    Some(akasha_url(&format!("online-img?url={}", urlencoding::encode(raw))))
 }
 
-fn strip_html(raw: &str) -> String {
-    RE_HTML
-        .replace_all(raw, "")
-        .replace("&amp;", "&")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .trim()
-        .to_string()
-}
+static RE_ILLEGAL_FS: Lazy<Regex> = Lazy::new(|| Regex::new(r#"[<>:"/\\|?*\x00-\x1f]"#).unwrap());
+static RE_WS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
 
-fn sanitize_filename(name: &str) -> String {
-    let cleaned = RE_SANITIZE.replace_all(name, "_");
-    let trimmed = cleaned.trim().trim_matches('.');
-    if trimmed.is_empty() {
-        "Untitled".to_string()
+fn sanitize_file_name(name: &str) -> String {
+    let replaced = RE_ILLEGAL_FS.replace_all(name, " ");
+    let collapsed = RE_WS.replace_all(&replaced, " ");
+    let cut: String = collapsed.trim().chars().take(120).collect();
+    // Windows silently drops trailing dots / spaces from names, which would break later lookups.
+    let cleaned = cut.trim().trim_end_matches(['.', ' ']).to_string();
+    if cleaned.is_empty() {
+        "untitled".to_string()
     } else {
-        trimmed.chars().take(120).collect()
+        cleaned
     }
 }
 
-fn map_anilist_status(raw: Option<&str>) -> String {
-    match raw.unwrap_or("") {
-        "FINISHED" => "completed",
+fn map_anilist_status(s: Option<&str>) -> String {
+    match s.unwrap_or("") {
         "RELEASING" => "ongoing",
+        "FINISHED" => "completed",
         "HIATUS" => "hiatus",
         "CANCELLED" => "cancelled",
         _ => "unknown",
@@ -90,10 +85,10 @@ fn map_anilist_status(raw: Option<&str>) -> String {
     .to_string()
 }
 
-fn map_mangadex_status(raw: Option<&str>) -> String {
-    match raw.unwrap_or("") {
-        "completed" => "completed",
+fn map_mangadex_status(s: Option<&str>) -> String {
+    match s.unwrap_or("") {
         "ongoing" => "ongoing",
+        "completed" => "completed",
         "hiatus" => "hiatus",
         "cancelled" => "cancelled",
         _ => "unknown",
@@ -101,216 +96,271 @@ fn map_mangadex_status(raw: Option<&str>) -> String {
     .to_string()
 }
 
-fn format_label_from_country(country: Option<&str>, is_webtoon: bool) -> String {
-    if is_webtoon {
-        return "Webtoon".to_string();
-    }
-    match country.unwrap_or("") {
-        "KR" | "ko" => "Manhwa".to_string(),
-        "CN" | "TW" | "zh" | "zh-hk" => "Manhua".to_string(),
-        _ => "Manga".to_string(),
+fn str_at<'a>(v: &'a Value, pointer: &str) -> Option<&'a str> {
+    v.pointer(pointer).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+fn content_ratings(include_nsfw: bool) -> &'static [&'static str] {
+    if include_nsfw {
+        &["safe", "suggestive", "erotica", "pornographic"]
+    } else {
+        &["safe", "suggestive"]
     }
 }
 
-fn parse_anilist_media(m: &Value) -> Option<OnlineMangaItem> {
+// ==================== ANILIST (discovery, trending, rankings, genres, recommendations) ====================
+
+fn map_anilist_item(m: &Value) -> Option<OnlineMangaItem> {
     let id = m.get("id")?.as_i64()?;
-    let title_obj = m.get("title")?;
-    let en = title_obj.get("english").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let romaji = title_obj.get("romaji").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let native = title_obj.get("native").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let title = if !en.is_empty() {
-        en
-    } else if !romaji.is_empty() {
-        romaji
-    } else {
-        native
-    };
-    if title.is_empty() {
-        return None;
-    }
-
-    let mut alt_titles = Vec::new();
-    for cand in [en, romaji, native] {
-        if !cand.is_empty() && cand != title && !alt_titles.iter().any(|x| x == cand) {
-            alt_titles.push(cand.to_string());
-        }
-    }
-    if let Some(syns) = m.get("synonyms").and_then(|v| v.as_array()) {
-        for s in syns.iter().filter_map(|v| v.as_str()) {
-            let st = s.trim();
-            if !st.is_empty() && st != title && !alt_titles.iter().any(|x| x == st) {
-                alt_titles.push(st.to_string());
-            }
-        }
-    }
-
-    let cover_raw = m
-        .pointer("/coverImage/extraLarge")
-        .or_else(|| m.pointer("/coverImage/large"))
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-    let banner_raw = m
-        .get("bannerImage")
-        .and_then(|v| v.as_str())
-        .map(str::to_string);
-
-    let genres: Vec<String> = m
-        .get("genres")
-        .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
-
-    let tags: Vec<String> = m
-        .get("tags")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|t| t.get("name").and_then(|n| n.as_str()).map(str::to_string))
-                .take(8)
-                .collect()
-        })
-        .unwrap_or_default();
-
     let mut author = String::new();
     let mut artist = String::new();
-    if let Some(edges) = m.pointer("/staff/edges").and_then(|v| v.as_array()) {
-        for e in edges {
-            let role = e.get("role").and_then(|v| v.as_str()).unwrap_or("").to_lowercase();
-            let name = e.pointer("/node/name/full").and_then(|v| v.as_str()).unwrap_or("");
-            if name.is_empty() {
-                continue;
-            }
-            if role.contains("story") && author.is_empty() {
-                author = name.to_string();
-            }
-            if role.contains("art") && artist.is_empty() {
-                artist = name.to_string();
-            }
+    for edge in m.pointer("/staff/edges").and_then(Value::as_array).into_iter().flatten() {
+        let role = edge.get("role").and_then(Value::as_str).unwrap_or("").to_lowercase();
+        let Some(name) = str_at(edge, "/node/name/full") else { continue };
+        if author.is_empty() && (role.contains("story") || role.contains("author") || role.contains("original")) {
+            author = name.to_string();
+        }
+        if artist.is_empty() && role.contains("art") {
+            artist = name.to_string();
         }
     }
+    if author.is_empty() && !artist.is_empty() {
+        author = artist.clone();
+    }
 
-    let country = m.get("countryOfOrigin").and_then(|v| v.as_str());
-    let is_webtoon = genres.iter().any(|g| g.eq_ignore_ascii_case("webtoon"))
-        || tags.iter().any(|t| t.eq_ignore_ascii_case("webtoon"));
+    let english = str_at(m, "/title/english");
+    let romaji = str_at(m, "/title/romaji");
+    let native = str_at(m, "/title/native");
+    let title = english.or(romaji).or(native).map(str::to_string).unwrap_or_else(|| format!("#{id}"));
+    let synonyms = m
+        .get("synonyms")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|s| s.as_str().filter(|x| !x.is_empty()).map(str::to_string));
+    let alt_titles = unique_in_order(romaji.into_iter().chain(english).map(str::to_string).chain(synonyms));
+
+    let country = m.get("countryOfOrigin").and_then(Value::as_str).unwrap_or("");
+    let format_label = match country {
+        "KR" => "Manhwa",
+        "CN" | "TW" => "Manhua",
+        _ if m.get("format").and_then(Value::as_str) == Some("ONE_SHOT") => "One-Shot",
+        _ => "Manga",
+    };
+
+    let list = |key: &str, name_key: Option<&str>, max: usize| -> Vec<String> {
+        m.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|x| match name_key {
+                Some(k) => x.get(k).and_then(Value::as_str),
+                None => x.as_str(),
+            })
+            .map(str::to_string)
+            .take(max)
+            .collect()
+    };
 
     Some(OnlineMangaItem {
         key: format!("al:{id}"),
         source: "anilist".to_string(),
         anilist_id: Some(id),
         mangadex_id: None,
-        title: title.to_string(),
+        title,
         alt_titles,
-        cover_url: online_img_proxy_url(cover_raw),
-        banner_url: online_img_proxy_url(banner_raw),
-        synopsis: m
-            .get("description")
-            .and_then(|v| v.as_str())
-            .map(strip_html)
-            .unwrap_or_default(),
+        cover_url: proxy_online_image_url(str_at(m, "/coverImage/large").or(str_at(m, "/coverImage/extraLarge"))),
+        banner_url: proxy_online_image_url(str_at(m, "/bannerImage")),
+        synopsis: str_at(m, "/description").map(strip_html).unwrap_or_default(),
         author,
         artist,
-        year: m.pointer("/startDate/year").and_then(|v| v.as_i64()),
-        status: map_anilist_status(m.get("status").and_then(|v| v.as_str())),
-        rating: m
-            .get("averageScore")
-            .and_then(|v| v.as_f64())
-            .map(|s| ((s / 20.0) * 10.0).round() / 10.0),
-        popularity: m.get("popularity").and_then(|v| v.as_i64()),
-        genres,
-        tags,
-        is_nsfw: m.get("isAdult").and_then(|v| v.as_bool()).unwrap_or(false),
-        format_label: format_label_from_country(country, is_webtoon),
+        year: m.pointer("/startDate/year").and_then(Value::as_i64),
+        status: map_anilist_status(m.get("status").and_then(Value::as_str)),
+        rating: anilist_rating(m.get("averageScore").and_then(Value::as_f64)),
+        popularity: m.get("popularity").and_then(Value::as_i64),
+        genres: list("genres", None, 8),
+        tags: list("tags", Some("name"), 12),
+        is_nsfw: m.get("isAdult").and_then(Value::as_bool).unwrap_or(false),
+        format_label: format_label.to_string(),
     })
 }
 
-fn pick_mangadex_title(title_map: &Value, alt_arr: Option<&Value>) -> (String, Vec<String>) {
-    let mut alts = Vec::new();
-    let en = title_map.get("en").and_then(|v| v.as_str()).unwrap_or("").trim();
-    let first_val = title_map
-        .as_object()
-        .and_then(|o| o.values().next())
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .trim();
-
-    let mut alt_en = "";
-    if let Some(arr) = alt_arr.and_then(|v| v.as_array()) {
-        for item in arr {
-            if let Some(obj) = item.as_object() {
-                for (k, v) in obj {
-                    if let Some(s) = v.as_str() {
-                        let st = s.trim();
-                        if !st.is_empty() {
-                            if k == "en" && alt_en.is_empty() {
-                                alt_en = st;
-                            }
-                            if !alts.iter().any(|x| x == st) {
-                                alts.push(st.to_string());
-                            }
-                        }
-                    }
-                }
-            }
+async fn browse_anilist(http: &Client, params: &OnlineBrowseParams) -> OnlineBrowseResult {
+    let page = params.page.unwrap_or(1).max(1);
+    let per_page = params.per_page.unwrap_or(20).clamp(6, 30);
+    let search = params.query.as_deref().map(str::trim).filter(|q| !q.is_empty());
+    let sort = if search.is_some() {
+        "SEARCH_MATCH"
+    } else {
+        match params.sort.as_str() {
+            "popular" => "POPULARITY_DESC",
+            "top_rated" => "SCORE_DESC",
+            "latest" => "UPDATED_AT_DESC",
+            _ => "TRENDING_DESC",
         }
+    };
+
+    let mut variables = json!({ "page": page, "perPage": per_page, "sort": [sort] });
+    if let Some(q) = search {
+        variables["search"] = json!(q);
+    }
+    if let Some(g) = params.genre.as_deref().filter(|g| !g.is_empty() && *g != "all") {
+        variables["genre"] = json!(g);
+    }
+    if !params.include_nsfw.unwrap_or(false) {
+        variables["isAdult"] = json!(false);
     }
 
-    let primary = if !en.is_empty() {
-        en
-    } else if !alt_en.is_empty() {
-        alt_en
-    } else if !first_val.is_empty() {
-        first_val
-    } else {
-        "Untitled"
-    };
-    alts.retain(|a| a != primary);
-    (primary.to_string(), alts)
+    let query = r#"query ($page: Int, $perPage: Int, $sort: [MediaSort], $search: String, $genre: String, $isAdult: Boolean) {
+    Page(page: $page, perPage: $perPage) {
+      pageInfo { hasNextPage }
+      media(type: MANGA, sort: $sort, search: $search, genre: $genre, isAdult: $isAdult, format_in: [MANGA, ONE_SHOT]) {
+        id
+        title { romaji english native }
+        synonyms
+        coverImage { large extraLarge }
+        bannerImage
+        description(asHtml: false)
+        averageScore
+        popularity
+        status
+        countryOfOrigin
+        format
+        isAdult
+        startDate { year }
+        genres
+        tags { name }
+        staff(perPage: 6) { edges { role node { name { full } } } }
+      }
+    }
+  }"#;
+
+    let resp = post_json(http, ANILIST_API, &json!({ "query": query, "variables": variables }), TIMEOUT_MS, RETRIES).await;
+    let items = resp
+        .as_ref()
+        .and_then(|r| r.pointer("/data/Page/media"))
+        .and_then(Value::as_array)
+        .map(|arr| arr.iter().filter_map(map_anilist_item).collect())
+        .unwrap_or_default();
+    OnlineBrowseResult {
+        items,
+        page,
+        has_next_page: resp
+            .as_ref()
+            .and_then(|r| r.pointer("/data/Page/pageInfo/hasNextPage"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    }
 }
 
-fn parse_mangadex_item(m: &Value) -> Option<OnlineMangaItem> {
-    let id = m.get("id")?.as_str()?.to_string();
-    let attrs = m.get("attributes")?;
-    let title_map = attrs.get("title")?;
-    let (title, alt_titles) = pick_mangadex_title(title_map, attrs.get("altTitles"));
-
-    let mut cover_file: Option<String> = None;
-    let mut author = String::new();
-    let mut artist = String::new();
-    if let Some(rels) = m.get("relationships").and_then(|v| v.as_array()) {
-        for r in rels {
-            let rtype = r.get("type").and_then(|v| v.as_str()).unwrap_or("");
-            if rtype == "cover_art" && cover_file.is_none() {
-                cover_file = r.pointer("/attributes/fileName").and_then(|v| v.as_str()).map(str::to_string);
-            } else if rtype == "author" && author.is_empty() {
-                author = r.pointer("/attributes/name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            } else if rtype == "artist" && artist.is_empty() {
-                artist = r.pointer("/attributes/name").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            }
+async fn fetch_anilist_detail(http: &Client, anilist_id: i64, include_nsfw: bool) -> Option<(OnlineMangaItem, Vec<OnlineMangaItem>)> {
+    let query = r#"query ($id: Int) {
+    Media(id: $id, type: MANGA) {
+      id
+      title { romaji english native }
+      synonyms
+      coverImage { large extraLarge }
+      bannerImage
+      description(asHtml: false)
+      averageScore
+      popularity
+      status
+      countryOfOrigin
+      format
+      isAdult
+      startDate { year }
+      genres
+      tags { name }
+      staff(perPage: 8) { edges { role node { name { full } } } }
+      recommendations(page: 1, perPage: 10, sort: [RATING_DESC]) {
+        nodes {
+          mediaRecommendation {
+            id
+            title { romaji english native }
+            coverImage { large }
+            averageScore
+            popularity
+            status
+            countryOfOrigin
+            format
+            isAdult
+            startDate { year }
+            genres
+          }
         }
+      }
     }
+  }"#;
+    let resp = post_json(http, ANILIST_API, &json!({ "query": query, "variables": { "id": anilist_id } }), TIMEOUT_MS, RETRIES).await?;
+    let media = resp.pointer("/data/Media").filter(|m| !m.is_null())?;
+    let recommendations = media
+        .pointer("/recommendations/nodes")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|n| n.get("mediaRecommendation").filter(|r| !r.is_null()))
+        .filter(|r| include_nsfw || !r.get("isAdult").and_then(Value::as_bool).unwrap_or(false))
+        .filter_map(map_anilist_item)
+        .collect();
+    Some((map_anilist_item(media)?, recommendations))
+}
 
-    let cover_raw = cover_file.map(|f| format!("https://uploads.mangadex.org/covers/{id}/{f}.512.jpg"));
-    let cr = attrs.get("contentRating").and_then(|v| v.as_str()).unwrap_or("safe");
-    let is_nsfw = matches!(cr, "erotica" | "pornographic");
+// ==================== MANGADEX (primary reading source) ====================
+
+fn mangadex_titles(attrs: &Value) -> Vec<String> {
+    let mut out = object_strings(attrs.get("title"));
+    for alt in attrs.get("altTitles").and_then(Value::as_array).into_iter().flatten() {
+        out.extend(object_strings(Some(alt)));
+    }
+    out
+}
+
+fn map_mangadex_item(m: &Value) -> Option<OnlineMangaItem> {
+    let id = m.get("id")?.as_str()?.to_string();
+    let empty = json!({});
+    let attrs = m.get("attributes").unwrap_or(&empty);
+    let title = str_at(attrs, "/title/en")
+        .map(str::to_string)
+        .or_else(|| object_strings(attrs.get("title")).into_iter().find(|s| !s.is_empty()))
+        .unwrap_or_else(|| "Untitled".to_string());
+    let alt_titles = unique_in_order(mangadex_titles(attrs));
+
+    let rels: Vec<&Value> = m.get("relationships").and_then(Value::as_array).into_iter().flatten().collect();
+    let rel_attr = |kind: &str, field: &str| -> Option<&str> {
+        rels.iter()
+            .find(|r| r.get("type").and_then(Value::as_str) == Some(kind))
+            .and_then(|r| r.pointer(&format!("/attributes/{field}")))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+    };
+    let cover_file = rel_attr("cover_art", "fileName");
+    let cover_raw = cover_file.map(|f| format!("https://uploads.mangadex.org/covers/{id}/{f}.256.jpg"));
+    let banner_raw = cover_file.map(|f| format!("https://uploads.mangadex.org/covers/{id}/{f}.512.jpg"));
+
+    let desc = str_at(attrs, "/description/en")
+        .map(str::to_string)
+        .or_else(|| object_strings(attrs.get("description")).into_iter().find(|s| !s.is_empty()))
+        .unwrap_or_default();
 
     let mut genres = Vec::new();
     let mut tags = Vec::new();
-    if let Some(tag_arr) = attrs.get("tags").and_then(|v| v.as_array()) {
-        for t in tag_arr {
-            let group = t.pointer("/attributes/group").and_then(|v| v.as_str()).unwrap_or("");
-            if let Some(name) = t.pointer("/attributes/name/en").and_then(|v| v.as_str()) {
-                if group == "genre" {
-                    genres.push(name.to_string());
-                } else {
-                    tags.push(name.to_string());
-                }
-            }
+    for t in attrs.get("tags").and_then(Value::as_array).into_iter().flatten() {
+        let Some(name) = str_at(t, "/attributes/name/en") else { continue };
+        if t.pointer("/attributes/group").and_then(Value::as_str) == Some("genre") {
+            genres.push(name.to_string());
+        } else {
+            tags.push(name.to_string());
         }
     }
+    genres.truncate(8);
+    tags.truncate(12);
 
-    let orig_lang = attrs.get("originalLanguage").and_then(|v| v.as_str());
-    let is_webtoon = genres.iter().any(|g| g.eq_ignore_ascii_case("long strip"))
-        || tags.iter().any(|t| t.eq_ignore_ascii_case("web comic"));
+    let format_label = match attrs.get("originalLanguage").and_then(Value::as_str).unwrap_or("") {
+        "ko" => "Manhwa",
+        "zh" | "zh-hk" => "Manhua",
+        _ => "Manga",
+    };
+    let rating = attrs.get("contentRating").and_then(Value::as_str).unwrap_or("safe");
 
     Some(OnlineMangaItem {
         key: format!("md:{id}"),
@@ -319,326 +369,347 @@ fn parse_mangadex_item(m: &Value) -> Option<OnlineMangaItem> {
         mangadex_id: Some(id),
         title,
         alt_titles,
-        cover_url: online_img_proxy_url(cover_raw),
-        banner_url: None,
-        synopsis: attrs
-            .pointer("/description/en")
-            .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string(),
-        author,
-        artist,
-        year: attrs.get("year").and_then(|v| v.as_i64()),
-        status: map_mangadex_status(attrs.get("status").and_then(|v| v.as_str())),
+        cover_url: proxy_online_image_url(cover_raw.as_deref()),
+        banner_url: proxy_online_image_url(banner_raw.as_deref()),
+        synopsis: if desc.is_empty() { String::new() } else { strip_html(&desc) },
+        author: rel_attr("author", "name").unwrap_or("").to_string(),
+        artist: rel_attr("artist", "name").unwrap_or("").to_string(),
+        year: attrs.get("year").and_then(Value::as_i64),
+        status: map_mangadex_status(attrs.get("status").and_then(Value::as_str)),
         rating: None,
         popularity: None,
         genres,
         tags,
-        is_nsfw,
-        format_label: format_label_from_country(orig_lang, is_webtoon),
+        is_nsfw: rating == "erotica" || rating == "pornographic",
+        format_label: format_label.to_string(),
     })
 }
 
-pub async fn browse_online(http: &Client, params: &OnlineBrowseParams) -> Result<OnlineBrowseResult, String> {
-    let page = params.page.unwrap_or(1).max(1);
-    let per_page = params.per_page.unwrap_or(20).clamp(1, 50);
-    let include_nsfw = params.include_nsfw.unwrap_or(false);
-    let query_str = params.query.as_deref().map(str::trim).unwrap_or("");
-    let genre_str = params.genre.as_deref().map(str::trim).filter(|g| !g.is_empty() && *g != "all");
+static MD_TAG_MAP: OnceCell<HashMap<String, String>> = OnceCell::const_new();
 
-    if params.source == "anilist" {
-        let sort_val = match params.sort.as_str() {
-            "popular" => "POPULARITY_DESC",
-            "top_rated" => "SCORE_DESC",
-            "latest" => "UPDATED_AT_DESC",
-            _ => {
-                if !query_str.is_empty() {
-                    "SEARCH_MATCH"
-                } else {
-                    "TRENDING_DESC"
+async fn mangadex_tag_id_by_name(http: &Client, name: &str) -> Option<String> {
+    let map = MD_TAG_MAP
+        .get_or_try_init(|| async {
+            let resp = get_json(http, &format!("{MANGADEX_API}/manga/tag"), TIMEOUT_MS, RETRIES).await.ok_or(())?;
+            let mut map = HashMap::new();
+            for t in resp.get("data").and_then(Value::as_array).into_iter().flatten() {
+                if let (Some(id), Some(en)) = (t.get("id").and_then(Value::as_str), str_at(t, "/attributes/name/en")) {
+                    map.insert(en.to_lowercase(), id.to_string());
                 }
             }
-        };
-
-        let gql = r#"
-        query ($page: Int, $perPage: Int, $search: String, $genre: String, $sort: [MediaSort], $isAdult: Boolean) {
-          Page(page: $page, perPage: $perPage) {
-            pageInfo { currentPage hasNextPage }
-            media(type: MANGA, search: $search, genre: $genre, sort: $sort, isAdult: $isAdult) {
-              id
-              title { romaji english native }
-              synonyms
-              coverImage { large extraLarge }
-              bannerImage
-              description(asHtml: false)
-              genres
-              tags { name }
-              status
-              averageScore
-              popularity
-              startDate { year }
-              isAdult
-              countryOfOrigin
-              staff(perPage: 4) { edges { role node { name { full } } } }
-            }
-          }
-        }"#;
-
-        let mut vars = json!({
-            "page": page,
-            "perPage": per_page,
-            "sort": [sort_val],
-        });
-        if !query_str.is_empty() {
-            vars["search"] = json!(query_str);
-        }
-        if let Some(g) = genre_str {
-            vars["genre"] = json!(g);
-        }
-        if !include_nsfw {
-            vars["isAdult"] = json!(false);
-        }
-
-        let resp = http
-            .post("https://graphql.anilist.co")
-            .json(&json!({ "query": gql, "variables": vars }))
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-        let body: Value = resp.json().await.map_err(|e| e.to_string())?;
-
-        let has_next = body
-            .pointer("/data/Page/pageInfo/hasNextPage")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let items: Vec<OnlineMangaItem> = body
-            .pointer("/data/Page/media")
-            .and_then(|v| v.as_array())
-            .map(|arr| arr.iter().filter_map(parse_anilist_media).collect())
-            .unwrap_or_default();
-
-        return Ok(OnlineBrowseResult {
-            items,
-            page,
-            has_next_page: has_next,
-        });
-    }
-
-    // MangaDex
-    let offset = (page - 1) * per_page;
-    let mut qs: Vec<(String, String)> = vec![
-        ("limit".into(), per_page.to_string()),
-        ("offset".into(), offset.to_string()),
-        ("includes[]".into(), "cover_art".into()),
-        ("includes[]".into(), "author".into()),
-        ("includes[]".into(), "artist".into()),
-        ("hasAvailableChapters".into(), "true".into()),
-        ("contentRating[]".into(), "safe".into()),
-        ("contentRating[]".into(), "suggestive".into()),
-    ];
-    if include_nsfw {
-        qs.push(("contentRating[]".into(), "erotica".into()));
-        qs.push(("contentRating[]".into(), "pornographic".into()));
-    }
-    if params.language.as_deref() == Some("en") || params.language.as_deref() == Some("prefer_en") {
-        qs.push(("availableTranslatedLanguage[]".into(), "en".into()));
-    }
-    if !query_str.is_empty() {
-        qs.push(("title".into(), query_str.to_string()));
-    } else {
-        match params.sort.as_str() {
-            "latest" => qs.push(("order[latestUploadedChapter]".into(), "desc".into())),
-            "top_rated" => qs.push(("order[rating]".into(), "desc".into())),
-            _ => qs.push(("order[followedCount]".into(), "desc".into())),
-        }
-    }
-
-    let resp = http
-        .get("https://api.mangadex.org/manga")
-        .query(&qs)
-        .send()
+            Ok::<_, ()>(map)
+        })
         .await
-        .map_err(|e| e.to_string())?;
-    let body: Value = resp.json().await.map_err(|e| e.to_string())?;
-    let total = body.get("total").and_then(|v| v.as_i64()).unwrap_or(0);
-    let items: Vec<OnlineMangaItem> = body
-        .get("data")
-        .and_then(|v| v.as_array())
-        .map(|arr| arr.iter().filter_map(parse_mangadex_item).collect())
-        .unwrap_or_default();
-
-    Ok(OnlineBrowseResult {
-        items,
-        page,
-        has_next_page: offset + per_page < total,
-    })
+        .ok()?;
+    map.get(&name.to_lowercase()).cloned()
 }
 
-async fn resolve_mangadex_id(http: &Client, item: &OnlineMangaItem, include_nsfw: bool) -> Option<String> {
-    if let Some(id) = &item.mangadex_id {
-        return Some(id.clone());
-    }
-    let mut candidates = vec![item.title.clone()];
-    for a in item.alt_titles.iter().take(2) {
-        candidates.push(a.clone());
-    }
+async fn browse_mangadex(http: &Client, params: &OnlineBrowseParams) -> OnlineBrowseResult {
+    let page = params.page.unwrap_or(1).max(1);
+    let limit = params.per_page.unwrap_or(20).clamp(6, 30);
+    let offset = (page - 1) * limit;
 
-    for q in candidates {
-        let mut qs: Vec<(String, String)> = vec![
-            ("title".into(), q),
-            ("limit".into(), "3".into()),
-            ("contentRating[]".into(), "safe".into()),
-            ("contentRating[]".into(), "suggestive".into()),
-        ];
-        if include_nsfw {
-            qs.push(("contentRating[]".into(), "erotica".into()));
-            qs.push(("contentRating[]".into(), "pornographic".into()));
-        }
-        if let Ok(resp) = http.get("https://api.mangadex.org/manga").query(&qs).send().await {
-            if let Ok(body) = resp.json::<Value>().await {
-                if let Some(id) = body.pointer("/data/0/id").and_then(|v| v.as_str()) {
-                    return Some(id.to_string());
-                }
-            }
-        }
-    }
-    None
-}
-
-async fn fetch_mangadex_chapters(http: &Client, md_id: &str, include_nsfw: bool) -> Vec<OnlineChapter> {
-    let mut qs: Vec<(String, String)> = vec![
-        ("limit".into(), "100".into()),
-        ("offset".into(), "0".into()),
-        ("order[chapter]".into(), "asc".into()),
-        ("includes[]".into(), "scanlation_group".into()),
-        ("contentRating[]".into(), "safe".into()),
-        ("contentRating[]".into(), "suggestive".into()),
+    let mut qs: Vec<(&str, String)> = vec![
+        ("limit", limit.to_string()),
+        ("offset", offset.to_string()),
+        ("includes[]", "cover_art".into()),
+        ("includes[]", "author".into()),
+        ("includes[]", "artist".into()),
     ];
-    if include_nsfw {
-        qs.push(("contentRating[]".into(), "erotica".into()));
-        qs.push(("contentRating[]".into(), "pornographic".into()));
+    // Only restrict by language when explicitly requested; the default shows the catalog broadly.
+    match params.language.as_deref() {
+        Some("en") => qs.push(("availableTranslatedLanguage[]", "en".into())),
+        Some(lang) if !lang.is_empty() && lang != "all" && lang != "prefer_en" => {
+            qs.push(("availableTranslatedLanguage[]", lang.to_string()))
+        }
+        _ => {}
+    }
+    for r in content_ratings(params.include_nsfw.unwrap_or(false)) {
+        qs.push(("contentRating[]", r.to_string()));
+    }
+    match params.query.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        Some(q) => {
+            qs.push(("title", q.to_string()));
+            qs.push(("order[relevance]", "desc".into()));
+        }
+        None => match params.sort.as_str() {
+            "top_rated" => qs.push(("order[rating]", "desc".into())),
+            "latest" => qs.push(("order[latestUploadedChapter]", "desc".into())),
+            _ => qs.push(("order[followedCount]", "desc".into())),
+        },
+    }
+    if let Some(genre) = params.genre.as_deref().filter(|g| !g.is_empty() && *g != "all") {
+        if let Some(tag_id) = mangadex_tag_id_by_name(http, genre).await {
+            qs.push(("includedTags[]", tag_id));
+        }
     }
 
-    let url = format!("https://api.mangadex.org/manga/{md_id}/feed");
-    let Ok(resp) = http.get(&url).query(&qs).send().await else {
-        return Vec::new();
-    };
-    let Ok(body) = resp.json::<Value>().await else {
-        return Vec::new();
-    };
+    let resp = get_json(http, &with_query(&format!("{MANGADEX_API}/manga"), &qs), TIMEOUT_MS, RETRIES).await;
+    let list: Vec<&Value> = resp.as_ref().and_then(|r| r.get("data")).and_then(Value::as_array).into_iter().flatten().collect();
+    let total = resp.as_ref().and_then(|r| r.get("total")).and_then(Value::as_i64).unwrap_or(0);
+    OnlineBrowseResult {
+        has_next_page: offset + (list.len() as i64) < total,
+        items: list.into_iter().filter_map(map_mangadex_item).collect(),
+        page,
+    }
+}
 
-    let mut chapters = Vec::new();
-    let mut seen_key = HashSet::new();
-    if let Some(arr) = body.get("data").and_then(|v| v.as_array()) {
-        for c in arr {
-            let Some(id) = c.get("id").and_then(|v| v.as_str()) else { continue };
-            let Some(attrs) = c.get("attributes") else { continue };
-            let pages = attrs.get("pages").and_then(|v| v.as_i64()).unwrap_or(0);
-            let ext_url = attrs.get("externalUrl").and_then(|v| v.as_str()).unwrap_or("");
-            if pages <= 0 || !ext_url.is_empty() {
+static RE_TITLE_PUNCT: Lazy<Regex> = Lazy::new(|| Regex::new(r"[:!?()\[\]{}]").unwrap());
+
+/// Finds the MangaDex entry for an AniList title: scores candidates by title similarity and
+/// prefers one that actually has readable chapters.
+async fn match_mangadex_by_title(http: &Client, titles: &[String], include_nsfw: bool) -> Option<String> {
+    let cleaned = titles.iter().flat_map(|t| {
+        let stripped = RE_WS.replace_all(&RE_TITLE_PUNCT.replace_all(t, " "), " ").trim().to_string();
+        [t.trim().to_string(), stripped]
+    });
+    let unique: Vec<String> = unique_in_order(cleaned.filter(|t| t.chars().count() >= 2)).into_iter().take(6).collect();
+    let ratings = content_ratings(include_nsfw);
+
+    let mut order: Vec<String> = Vec::new();
+    let mut scores: HashMap<String, f64> = HashMap::new();
+
+    for q in &unique {
+        let mut qs: Vec<(&str, String)> = vec![("title", q.clone()), ("limit", "10".into())];
+        for r in ratings {
+            qs.push(("contentRating[]", r.to_string()));
+        }
+        let resp = get_json(http, &with_query(&format!("{MANGADEX_API}/manga"), &qs), TIMEOUT_MS, RETRIES).await;
+        for item in resp.as_ref().and_then(|r| r.get("data")).and_then(Value::as_array).into_iter().flatten() {
+            let (Some(id), Some(attrs)) = (item.get("id").and_then(Value::as_str), item.get("attributes")) else {
                 continue;
-            }
-            let lang = attrs
-                .get("translatedLanguage")
-                .and_then(|v| v.as_str())
-                .unwrap_or("en")
-                .to_string();
-            let ch_num = attrs.get("chapter").and_then(|v| v.as_str()).map(str::to_string);
-            let vol = attrs.get("volume").and_then(|v| v.as_str()).map(str::to_string);
-            let title = attrs.get("title").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            let published_at = attrs.get("publishAt").and_then(|v| v.as_str()).map(str::to_string);
-            let mut group = String::new();
-            if let Some(rels) = c.get("relationships").and_then(|v| v.as_array()) {
-                for r in rels {
-                    if r.get("type").and_then(|v| v.as_str()) == Some("scanlation_group") {
-                        if let Some(n) = r.pointer("/attributes/name").and_then(|v| v.as_str()) {
-                            group = n.to_string();
-                            break;
-                        }
+            };
+            let score = mangadex_titles(attrs).iter().map(|ct| title_similarity(q, ct)).fold(0.0, f64::max);
+            match scores.get_mut(id) {
+                Some(prev) => {
+                    if score > *prev {
+                        *prev = score;
                     }
                 }
-            }
-            let dedupe = format!("{lang}:{}", ch_num.as_deref().unwrap_or(id));
-            if seen_key.insert(dedupe) {
-                chapters.push(OnlineChapter {
-                    id: id.to_string(),
-                    manga_id: md_id.to_string(),
-                    title,
-                    chapter: ch_num,
-                    volume: vol,
-                    language: lang,
-                    pages,
-                    scanlation_group: group,
-                    published_at,
-                });
+                None => {
+                    order.push(id.to_string());
+                    scores.insert(id.to_string(), score);
+                }
             }
         }
+        if scores.values().any(|s| *s >= 0.92) {
+            break;
+        }
     }
-    chapters
+
+    let mut ranked: Vec<(String, f64)> = order
+        .into_iter()
+        .filter_map(|id| scores.get(&id).copied().map(|s| (id, s)))
+        .filter(|(_, s)| *s >= 0.5)
+        .collect();
+    ranked.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    ranked.truncate(3);
+    let first = ranked.first()?.0.clone();
+
+    for (id, _) in &ranked {
+        let mut qs: Vec<(&str, String)> = vec![("limit", "5".into()), ("order[chapter]", "asc".into())];
+        for r in ratings {
+            qs.push(("contentRating[]", r.to_string()));
+        }
+        let check = get_json(http, &with_query(&format!("{MANGADEX_API}/manga/{id}/feed"), &qs), TIMEOUT_MS, RETRIES).await;
+        let has_readable = check
+            .as_ref()
+            .and_then(|c| c.get("data"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .any(|c| {
+                c.pointer("/attributes/pages").and_then(Value::as_i64).unwrap_or(0) > 0
+                    && str_at(c, "/attributes/externalUrl").is_none()
+            });
+        if has_readable {
+            return Some(id.clone());
+        }
+    }
+    Some(first)
 }
 
-pub async fn fetch_online_manga_detail(
-    http: &Client,
-    item: OnlineMangaItem,
-    include_nsfw: bool,
-) -> OnlineMangaDetail {
-    let md_id = resolve_mangadex_id(http, &item, include_nsfw).await;
-    let chapters = if let Some(ref id) = md_id {
-        fetch_mangadex_chapters(http, id, include_nsfw).await
-    } else {
-        Vec::new()
-    };
+/// Readable chapters of a MangaDex title across all languages (up to 600 feed rows), de-duplicated
+/// per (language, chapter number) and sorted numerically with English first on ties.
+pub async fn fetch_online_chapters(http: &Client, mangadex_id: &str, include_nsfw: bool) -> (Vec<OnlineChapter>, Vec<String>) {
+    let limit = 100usize;
+    let mut offset = 0usize;
+    let mut raw: Vec<OnlineChapter> = Vec::new();
 
-    let mut lang_counts: HashMap<String, usize> = HashMap::new();
-    for c in &chapters {
-        *lang_counts.entry(c.language.clone()).or_insert(0) += 1;
+    while offset < 600 {
+        let mut qs: Vec<(&str, String)> = vec![
+            ("limit", limit.to_string()),
+            ("offset", offset.to_string()),
+            ("order[chapter]", "asc".into()),
+            ("includes[]", "scanlation_group".into()),
+        ];
+        for r in content_ratings(include_nsfw) {
+            qs.push(("contentRating[]", r.to_string()));
+        }
+        let resp = get_json(http, &with_query(&format!("{MANGADEX_API}/manga/{mangadex_id}/feed"), &qs), TIMEOUT_MS, RETRIES).await;
+        let batch: Vec<&Value> = resp.as_ref().and_then(|r| r.get("data")).and_then(Value::as_array).into_iter().flatten().collect();
+        for c in &batch {
+            let (Some(id), Some(a)) = (c.get("id").and_then(Value::as_str), c.get("attributes")) else { continue };
+            let pages = a.get("pages").and_then(Value::as_i64).unwrap_or(0);
+            if pages <= 0 || str_at(a, "/externalUrl").is_some() {
+                continue;
+            }
+            let group = c
+                .get("relationships")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .find(|r| r.get("type").and_then(Value::as_str) == Some("scanlation_group"))
+                .and_then(|r| str_at(r, "/attributes/name"))
+                .unwrap_or("");
+            raw.push(OnlineChapter {
+                id: id.to_string(),
+                manga_id: mangadex_id.to_string(),
+                title: a.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string(),
+                chapter: a.get("chapter").and_then(Value::as_str).map(str::to_string),
+                volume: a.get("volume").and_then(Value::as_str).map(str::to_string),
+                language: str_at(a, "/translatedLanguage").unwrap_or("en").to_lowercase(),
+                pages,
+                scanlation_group: group.to_string(),
+                published_at: a.get("publishAt").and_then(Value::as_str).map(str::to_string),
+            });
+        }
+        let total = resp.as_ref().and_then(|r| r.get("total")).and_then(Value::as_u64).unwrap_or(0) as usize;
+        offset += batch.len();
+        if batch.len() < limit || offset >= total {
+            break;
+        }
     }
-    let mut available_languages: Vec<String> = lang_counts.keys().cloned().collect();
-    available_languages.sort_by(|a, b| {
-        if a == "en" {
-            return std::cmp::Ordering::Less;
+
+    // Duplicate scanlation uploads: keep the one with the most pages, at its first position.
+    let mut index_by_key: HashMap<String, usize> = HashMap::new();
+    let mut chapters: Vec<OnlineChapter> = Vec::new();
+    for ch in raw {
+        let key = format!("{}::{}", ch.language, ch.chapter.as_deref().unwrap_or(&ch.id));
+        match index_by_key.get(&key) {
+            Some(&i) => {
+                if ch.pages > chapters[i].pages {
+                    chapters[i] = ch;
+                }
+            }
+            None => {
+                index_by_key.insert(key, chapters.len());
+                chapters.push(ch);
+            }
         }
-        if b == "en" {
-            return std::cmp::Ordering::Greater;
+    }
+
+    chapters.sort_by(|a, b| {
+        let na = a.chapter.as_deref().and_then(leading_float);
+        let nb = b.chapter.as_deref().and_then(leading_float);
+        if let (Some(x), Some(y)) = (na, nb) {
+            if x != y {
+                return x.partial_cmp(&y).unwrap_or(std::cmp::Ordering::Equal);
+            }
         }
-        lang_counts.get(b).cmp(&lang_counts.get(a))
+        match (a.language == "en", b.language == "en") {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.language.cmp(&b.language),
+        }
     });
 
-    OnlineMangaDetail {
-        item,
-        mangadex_id: md_id,
-        chapters,
-        available_languages,
-        recommendations: Vec::new(),
+    let mut languages = unique_in_order(chapters.iter().map(|c| c.language.clone()));
+    languages.sort_by(|a, b| match (a == "en", b == "en") {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.cmp(b),
+    });
+    (chapters, languages)
+}
+
+pub async fn browse_online(http: &Client, params: &OnlineBrowseParams) -> OnlineBrowseResult {
+    if params.source == "mangadex" {
+        browse_mangadex(http, params).await
+    } else {
+        browse_anilist(http, params).await
     }
 }
 
-async fn fetch_chapter_page_raw_urls(http: &Client, chapter_id: &str) -> Result<Vec<(String, String)>, String> {
-    let url = format!("https://api.mangadex.org/at-home/server/{chapter_id}");
-    let resp = http.get(&url).send().await.map_err(|e| e.to_string())?;
-    let body: Value = resp.json().await.map_err(|e| e.to_string())?;
+pub async fn fetch_online_manga_detail(http: &Client, item: OnlineMangaItem, include_nsfw: bool) -> OnlineMangaDetail {
+    let mut resolved = item.clone();
+    let mut recommendations: Vec<OnlineMangaItem> = Vec::new();
+    let mut mangadex_id: Option<String> = item.mangadex_id.clone().filter(|s| !s.is_empty());
 
-    let base_url = body
-        .get("baseUrl")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "Missing MangaDex baseUrl".to_string())?;
-    let hash = body
-        .pointer("/chapter/hash")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "Missing chapter hash".to_string())?;
-    let files = body
-        .pointer("/chapter/data")
-        .and_then(|v| v.as_array())
-        .ok_or_else(|| "Missing chapter pages".to_string())?;
-
-    let mut out = Vec::with_capacity(files.len());
-    for f in files {
-        if let Some(name) = f.as_str() {
-            let raw = format!("{base_url}/data/{hash}/{name}");
-            out.push((name.to_string(), raw));
+    if let (true, Some(anilist_id)) = (item.source == "anilist", item.anilist_id) {
+        if let Some((detail, recs)) = fetch_anilist_detail(http, anilist_id, include_nsfw).await {
+            resolved = detail;
+            recommendations = recs;
+        }
+        if mangadex_id.is_none() {
+            let mut titles = vec![resolved.title.clone()];
+            titles.extend(resolved.alt_titles.iter().cloned());
+            mangadex_id = match_mangadex_by_title(http, &titles, include_nsfw).await;
+        }
+    } else if let Some(id) = mangadex_id.clone() {
+        let qs: Vec<(&str, String)> = vec![
+            ("includes[]", "cover_art".into()),
+            ("includes[]", "author".into()),
+            ("includes[]", "artist".into()),
+        ];
+        let resp = get_json(http, &with_query(&format!("{MANGADEX_API}/manga/{id}"), &qs), TIMEOUT_MS, RETRIES).await;
+        if let Some(mapped) = resp.as_ref().and_then(|r| r.get("data")).and_then(map_mangadex_item) {
+            resolved = mapped;
         }
     }
-    Ok(out)
+
+    let (chapters, available_languages) = match &mangadex_id {
+        Some(id) => fetch_online_chapters(http, id, include_nsfw).await,
+        None => (Vec::new(), Vec::new()),
+    };
+    OnlineMangaDetail {
+        item: resolved,
+        mangadex_id,
+        chapters,
+        available_languages,
+        recommendations,
+    }
+}
+
+pub struct OnlinePageRef {
+    pub index: usize,
+    pub name: String,
+    pub raw_url: String,
+    pub url: String,
+}
+
+/// Page image URLs of a chapter from the MangaDex@Home network; falls back between the full
+/// quality and data-saver lists when one of them is empty.
+pub async fn fetch_online_chapter_pages(http: &Client, chapter_id: &str, prefer_data_saver: bool) -> Vec<OnlinePageRef> {
+    let Some(resp) = get_json(http, &format!("{MANGADEX_API}/at-home/server/{chapter_id}"), TIMEOUT_MS, RETRIES).await else {
+        return Vec::new();
+    };
+    let (Some(base_url), Some(hash)) = (str_at(&resp, "/baseUrl"), str_at(&resp, "/chapter/hash")) else {
+        return Vec::new();
+    };
+    let names = |key: &str| -> Vec<String> {
+        resp.pointer(&format!("/chapter/{key}"))
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|f| f.as_str().map(str::to_string)).collect())
+            .unwrap_or_default()
+    };
+    let (primary, fallback) = if prefer_data_saver {
+        (names("dataSaver"), names("data"))
+    } else {
+        (names("data"), names("dataSaver"))
+    };
+    let (files, use_saver) = if primary.is_empty() { (fallback, !prefer_data_saver) } else { (primary, prefer_data_saver) };
+    let mode_dir = if use_saver { "data-saver" } else { "data" };
+
+    files
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let raw_url = format!("{base_url}/{mode_dir}/{hash}/{name}");
+            let url = proxy_online_image_url(Some(&raw_url)).unwrap_or_else(|| raw_url.clone());
+            OnlinePageRef { index, name, raw_url, url }
+        })
+        .collect()
 }
 
 pub async fn open_online_chapter_payload(
@@ -646,111 +717,237 @@ pub async fn open_online_chapter_payload(
     manga: OnlineMangaItem,
     chapter: OnlineChapter,
     chapters: Vec<OnlineChapter>,
-) -> Result<OnlineReaderPayload, String> {
-    let raw_pages = fetch_chapter_page_raw_urls(http, &chapter.id).await?;
-    let pages = raw_pages
-        .into_iter()
-        .enumerate()
-        .map(|(index, (name, raw))| OnlineReaderPage {
-            index,
-            name,
-            url: format!("http://tanko.localhost/online-img?url={}", urlencoding::encode(&raw)),
-        })
-        .collect();
-
-    Ok(OnlineReaderPayload {
+) -> Option<OnlineReaderPayload> {
+    let pages = fetch_online_chapter_pages(http, &chapter.id, false).await;
+    if pages.is_empty() {
+        return None;
+    }
+    Some(OnlineReaderPayload {
         manga,
         chapter,
         chapters,
-        pages,
+        pages: pages.into_iter().map(|p| OnlineReaderPage { index: p.index, name: p.name, url: p.url }).collect(),
     })
 }
 
+// ==================== CHAPTER DOWNLOADS (.cbz) ====================
+
+/// The id / chapter / title subset the UI sends when asking which chapters are already saved.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ChapterRef {
+    pub id: String,
+    #[serde(default)]
+    pub chapter: Option<String>,
+    #[serde(default)]
+    pub title: Option<String>,
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+fn build_comic_info_xml(manga: &OnlineMangaItem, chapter: &OnlineChapter) -> String {
+    let tag = |name: &str, value: &str| -> String {
+        if value.is_empty() {
+            String::new()
+        } else {
+            format!("  <{name}>{}</{name}>\n", xml_escape(value))
+        }
+    };
+    let mut xml = String::from("<?xml version=\"1.0\"?>\n<ComicInfo xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\">\n");
+    xml.push_str(&tag("Series", &manga.title));
+    xml.push_str(&tag("Number", chapter.chapter.as_deref().unwrap_or("")));
+    xml.push_str(&tag("Volume", chapter.volume.as_deref().unwrap_or("")));
+    xml.push_str(&tag("Title", &chapter.title));
+    xml.push_str(&tag("Summary", &manga.synopsis));
+    xml.push_str(&tag("Writer", &manga.author));
+    xml.push_str(&tag("Penciller", &manga.artist));
+    if let Some(year) = manga.year.filter(|y| *y != 0) {
+        xml.push_str(&format!("  <Year>{year}</Year>\n"));
+    }
+    xml.push_str(&tag("Genre", &manga.genres.join(", ")));
+    xml.push_str(&tag("Tags", &manga.tags.join(", ")));
+    xml.push_str("  <LanguageISO>en</LanguageISO>\n");
+    xml.push_str(&format!(
+        "  <Manga>{}</Manga>\n</ComicInfo>",
+        if manga.format_label == "Manga" { "YesAndRightToLeft" } else { "No" }
+    ));
+    xml
+}
+
+/// "<downloads>/<Series>/Chapter 001 - Title.cbz"
 pub fn get_online_chapter_download_path(
     downloads_root: &Path,
     manga_title: &str,
-    chapter: &OnlineChapter,
+    chapter_id: &str,
+    chapter_number: Option<&str>,
+    chapter_title: Option<&str>,
 ) -> (PathBuf, PathBuf) {
-    let series_dir = downloads_root.join(sanitize_filename(manga_title));
-    let ch_part = match &chapter.chapter {
-        Some(c) if !c.trim().is_empty() => format!("Chapter {:0>3}", c.trim()),
-        _ => "Chapter".to_string(),
+    let series_dir = downloads_root.join(sanitize_file_name(manga_title));
+    let number = chapter_number.filter(|c| !c.is_empty());
+    let title = chapter_title.filter(|t| !t.is_empty());
+    let ch_part = match number {
+        Some(c) => format!("Chapter {c:0>3}"),
+        None => "Chapter".to_string(),
     };
-    let title_part = if !chapter.title.trim().is_empty() {
-        format!(" - {}", sanitize_filename(&chapter.title))
-    } else if chapter.chapter.as_deref().unwrap_or("").trim().is_empty() {
-        let short_id: String = chapter.id.chars().take(8).collect();
-        format!(" - {short_id}")
-    } else {
-        String::new()
+    let title_part = match (title, number) {
+        (Some(t), _) => format!(" - {}", sanitize_file_name(t)),
+        (None, None) => format!(" - {}", chapter_id.chars().take(8).collect::<String>()),
+        (None, Some(_)) => String::new(),
     };
-    let file_path = series_dir.join(format!("{}.cbz", sanitize_filename(&format!("{ch_part}{title_part}"))));
+    let file_path = series_dir.join(format!("{}.cbz", sanitize_file_name(&format!("{ch_part}{title_part}"))));
     (series_dir, file_path)
 }
 
-pub fn get_downloaded_online_chapter_ids(
-    downloads_root: &Path,
-    manga_title: &str,
-    chapters: &[OnlineChapter],
-) -> Vec<String> {
+pub fn get_downloaded_online_chapter_ids(downloads_root: &Path, manga_title: &str, chapters: &[ChapterRef]) -> Vec<String> {
     chapters
         .iter()
         .filter(|ch| {
-            let (_, fp) = get_online_chapter_download_path(downloads_root, manga_title, ch);
-            fp.exists()
+            get_online_chapter_download_path(downloads_root, manga_title, &ch.id, ch.chapter.as_deref(), ch.title.as_deref())
+                .1
+                .exists()
         })
         .map(|ch| ch.id.clone())
         .collect()
 }
 
+/// Writes a stored (uncompressed) zip: page images are already compressed.
+fn write_stored_zip(dest: &Path, entries: &[(String, Vec<u8>)]) -> Result<(), String> {
+    let file = std::fs::File::create(dest).map_err(|e| e.to_string())?;
+    let mut zip = zip::ZipWriter::new(file);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    for (name, data) in entries {
+        zip.start_file(name.as_str(), opts).map_err(|e| e.to_string())?;
+        zip.write_all(data).map_err(|e| e.to_string())?;
+    }
+    zip.finish().map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub struct DownloadedChapter {
+    pub file_path: PathBuf,
+    pub series_dir: PathBuf,
+    pub page_count: usize,
+}
+
 pub async fn download_online_chapter_to_cbz(
-    app: &AppHandle,
     http: &Client,
     downloads_root: &Path,
     manga: &OnlineMangaItem,
     chapter: &OnlineChapter,
-) -> Result<(String, String, usize), String> {
-    let raw_pages = fetch_chapter_page_raw_urls(http, &chapter.id).await?;
-    if raw_pages.is_empty() {
+    on_progress: impl Fn(usize, usize),
+) -> Result<DownloadedChapter, String> {
+    let pages = fetch_online_chapter_pages(http, &chapter.id, false).await;
+    if pages.is_empty() {
         return Err("No readable pages found for this chapter.".to_string());
     }
-    let (series_dir, file_path) = get_online_chapter_download_path(downloads_root, &manga.title, chapter);
-    let total = raw_pages.len();
-    let mut entries: Vec<(String, Vec<u8>)> = Vec::with_capacity(total + 1);
-
-    for (i, (name, raw_url)) in raw_pages.into_iter().enumerate() {
-        let _ = app.emit(
-            "online:downloadProgress",
-            json!({ "chapterId": chapter.id, "current": i + 1, "total": total }),
-        );
-        let resp = http.get(&raw_url).send().await.map_err(|e| e.to_string())?;
-        let bytes = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-        let ext = Path::new(&name)
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("jpg");
-        entries.push((format!("{:04}.{}", i + 1, ext), bytes));
-    }
-
-    let comic_info = format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<ComicInfo>\n  <Series>{}</Series>\n  <Number>{}</Number>\n  <Title>{}</Title>\n  <Summary>{}</Summary>\n  <Writer>{}</Writer>\n  <Manga>{}</Manga>\n</ComicInfo>",
-        manga.title.replace('&', "&amp;").replace('<', "&lt;"),
-        chapter.chapter.as_deref().unwrap_or(""),
-        chapter.title.replace('&', "&amp;").replace('<', "&lt;"),
-        manga.synopsis.replace('&', "&amp;").replace('<', "&lt;"),
-        manga.author.replace('&', "&amp;").replace('<', "&lt;"),
-        if manga.format_label == "Manga" { "YesAndRightToLeft" } else { "No" }
+    let (series_dir, file_path) = get_online_chapter_download_path(
+        downloads_root,
+        &manga.title,
+        &chapter.id,
+        chapter.chapter.as_deref(),
+        Some(&chapter.title),
     );
-    entries.push(("ComicInfo.xml".to_string(), comic_info.into_bytes()));
+    tokio::fs::create_dir_all(&series_dir).await.map_err(|e| e.to_string())?;
 
-    let dest_clone = file_path.clone();
-    tokio::task::spawn_blocking(move || write_cbz_archive(&dest_clone, &entries))
+    let total = pages.len();
+    let mut entries: Vec<(String, Vec<u8>)> = Vec::with_capacity(total + 1);
+    for (i, page) in pages.iter().enumerate() {
+        on_progress(i + 1, total);
+        let resp = http
+            .get(&page.raw_url)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await
+            .map_err(|e| format!("Failed downloading page {} ({e})", i + 1))?;
+        if !resp.status().is_success() {
+            return Err(format!("Failed downloading page {} ({})", i + 1, resp.status().as_u16()));
+        }
+        let bytes = resp.bytes().await.map_err(|e| format!("Failed downloading page {} ({e})", i + 1))?;
+        let ext = Path::new(&page.name).extension().and_then(|e| e.to_str()).filter(|e| !e.is_empty()).unwrap_or("jpg");
+        entries.push((format!("{:04}.{ext}", i + 1), bytes.to_vec()));
+    }
+    entries.push(("ComicInfo.xml".to_string(), build_comic_info_xml(manga, chapter).into_bytes()));
+
+    // Write to a temp file first so a failed download never leaves a truncated .cbz behind.
+    let tmp_path = PathBuf::from(format!("{}.tmp", file_path.to_string_lossy()));
+    let tmp_for_task = tmp_path.clone();
+    tokio::task::spawn_blocking(move || write_stored_zip(&tmp_for_task, &entries))
         .await
         .map_err(|e| e.to_string())??;
+    if file_path.exists() {
+        let _ = tokio::fs::remove_file(&file_path).await;
+    }
+    tokio::fs::rename(&tmp_path, &file_path).await.map_err(|e| e.to_string())?;
 
-    Ok((
-        file_path.to_string_lossy().to_string(),
-        series_dir.to_string_lossy().to_string(),
-        total,
-    ))
+    Ok(DownloadedChapter { file_path, series_dir, page_count: total })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn image_host_allow_list() {
+        assert!(is_allowed_online_image_url("https://uploads.mangadex.org/covers/a/b.jpg"));
+        assert!(is_allowed_online_image_url("https://abc.mangadex.network/data/x/1.png"));
+        assert!(!is_allowed_online_image_url("http://uploads.mangadex.org/covers/a/b.jpg"));
+        assert!(!is_allowed_online_image_url("https://evil.example/uploads.mangadex.org"));
+        assert!(!is_allowed_online_image_url("file:///C:/Windows/win.ini"));
+    }
+
+    #[test]
+    fn download_paths() {
+        let root = Path::new("root");
+        let (dir, file) = get_online_chapter_download_path(root, "My: Manga?", "abcdef123456", Some("5"), Some("Start"));
+        assert_eq!(dir, root.join("My Manga"));
+        assert_eq!(file, root.join("My Manga").join("Chapter 005 - Start.cbz"));
+        let (_, oneshot) = get_online_chapter_download_path(root, "M", "abcdef123456", None, None);
+        assert_eq!(oneshot, root.join("M").join("Chapter - abcdef12.cbz"));
+        let (_, plain) = get_online_chapter_download_path(root, "M", "abcdef123456", Some("12.5"), Some(""));
+        assert_eq!(plain, root.join("M").join("Chapter 12.5.cbz"));
+    }
+
+    #[test]
+    fn comic_info_is_well_formed() {
+        let manga = OnlineMangaItem {
+            key: "md:1".into(),
+            source: "mangadex".into(),
+            anilist_id: None,
+            mangadex_id: Some("1".into()),
+            title: "A & B".into(),
+            alt_titles: vec![],
+            cover_url: None,
+            banner_url: None,
+            synopsis: "x < y".into(),
+            author: "W".into(),
+            artist: String::new(),
+            year: Some(2020),
+            status: "ongoing".into(),
+            rating: None,
+            popularity: None,
+            genres: vec!["Action".into()],
+            tags: vec![],
+            is_nsfw: false,
+            format_label: "Manga".into(),
+        };
+        let chapter = OnlineChapter {
+            id: "c".into(),
+            manga_id: "1".into(),
+            title: String::new(),
+            chapter: Some("3".into()),
+            volume: None,
+            language: "en".into(),
+            pages: 1,
+            scanlation_group: String::new(),
+            published_at: None,
+        };
+        let xml = build_comic_info_xml(&manga, &chapter);
+        let parsed = crate::archive::parse_comic_info(&xml).expect("valid ComicInfo");
+        assert_eq!(parsed.series.as_deref(), Some("A & B"));
+        assert_eq!(parsed.summary.as_deref(), Some("x < y"));
+        assert!(parsed.manga);
+        assert_eq!(parsed.year, Some(2020));
+    }
 }

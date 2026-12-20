@@ -1,6 +1,7 @@
+//! Cover / bookmark thumbnail cache on disk. Mirrors v1 electron/cache.ts.
+
 use base64::Engine;
 use image::imageops::FilterType;
-use image::ImageFormat;
 use std::fs;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -10,93 +11,111 @@ use walkdir::WalkDir;
 pub struct CacheManager {
     pub root: PathBuf,
     pub covers_dir: PathBuf,
-    pub bookmarks_dir: PathBuf,
+    pub thumbs_dir: PathBuf,
+}
+
+/// Stable 128-bit FNV-1a hex digest: cache file names must not change between runs.
+fn stable_hash(key: &str) -> String {
+    let mut h: u128 = 0x6c62272e07bb014262b821756295c58d;
+    for b in key.as_bytes() {
+        h ^= *b as u128;
+        h = h.wrapping_mul(0x0000000001000000000000000000013b);
+    }
+    format!("{h:032x}")
+}
+
+/// Decodes and downsizes to a JPEG. Returns None when the image crate cannot decode the data
+/// (e.g. AVIF), in which case callers store the original bytes, as v1 did.
+fn to_resized_jpeg(raw: &[u8], max_width: u32, quality: u8) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(raw).ok()?;
+    let resized = if img.width() > max_width {
+        let new_h = ((img.height() as f64) * (max_width as f64 / img.width() as f64)).round() as u32;
+        img.resize_exact(max_width, new_h.max(1), FilterType::Triangle)
+    } else {
+        img
+    };
+    let mut buf = Cursor::new(Vec::new());
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, quality);
+    resized.to_rgb8().write_with_encoder(encoder).ok()?;
+    Some(buf.into_inner())
+}
+
+fn decode_data_url(data_url: &str) -> Option<Vec<u8>> {
+    let (_, b64) = data_url.split_once(',')?;
+    base64::engine::general_purpose::STANDARD.decode(b64.trim()).ok()
 }
 
 impl CacheManager {
     pub fn new(app_data_dir: &Path) -> Self {
         let root = app_data_dir.join("cache");
         let covers_dir = root.join("covers");
-        let bookmarks_dir = root.join("bookmarks");
+        let thumbs_dir = root.join("thumbs");
         let _ = fs::create_dir_all(&covers_dir);
-        let _ = fs::create_dir_all(&bookmarks_dir);
-        Self {
-            root,
-            covers_dir,
-            bookmarks_dir,
-        }
+        let _ = fs::create_dir_all(&thumbs_dir);
+        Self { root, covers_dir, thumbs_dir }
     }
 
-    pub fn save_cover_bytes(&self, key: &str, raw: &[u8]) -> Option<String> {
+    pub fn cover_file_path(&self, key: &str) -> PathBuf {
+        self.covers_dir.join(format!("{}.jpg", stable_hash(key)))
+    }
+
+    pub fn thumb_file_path(&self, key: &str) -> PathBuf {
+        self.thumbs_dir.join(format!("{}.jpg", stable_hash(key)))
+    }
+
+    fn save_image(out_path: &Path, raw: &[u8], max_width: u32, quality: u8) -> Option<String> {
+        if let Some(parent) = out_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        match to_resized_jpeg(raw, max_width, quality) {
+            Some(jpeg) => fs::write(out_path, jpeg).ok()?,
+            None => fs::write(out_path, raw).ok()?,
+        }
+        Some(out_path.to_string_lossy().to_string())
+    }
+
+    /// Saves a poster cover (v1 default width 480, explicit covers 520).
+    pub fn save_cover_from_buffer(&self, key: &str, raw: &[u8], max_width: u32) -> Option<String> {
+        if raw.is_empty() {
+            return None;
+        }
+        Self::save_image(&self.cover_file_path(key), raw, max_width, 88)
+    }
+
+    pub fn save_cover_from_data_url(&self, key: &str, data_url: &str) -> Option<String> {
+        self.save_cover_from_buffer(key, &decode_data_url(data_url)?, 520)
+    }
+
+    pub fn save_bookmark_thumb(&self, key: &str, raw: &[u8]) -> Option<String> {
+        if raw.is_empty() {
+            return None;
+        }
+        Self::save_image(&self.thumb_file_path(key), raw, 360, 82)
+    }
+
+    pub fn save_bookmark_thumb_from_data_url(&self, key: &str, data_url: &str) -> Option<String> {
+        self.save_bookmark_thumb(key, &decode_data_url(data_url)?)
+    }
+
+    pub fn clear_covers(&self) {
+        let _ = fs::remove_dir_all(&self.covers_dir);
         let _ = fs::create_dir_all(&self.covers_dir);
-        let img = image::load_from_memory(raw).ok()?;
-        let resized = if img.width() > 420 {
-            let new_h = ((img.height() as f64) * (420.0 / img.width() as f64)).round() as u32;
-            img.resize(420, new_h.max(1), FilterType::Triangle)
-        } else {
-            img
-        };
-
-        let out_path = self.covers_dir.join(format!("{key}.jpg"));
-        let mut buf = Cursor::new(Vec::new());
-        resized.to_rgb8().write_to(&mut buf, ImageFormat::Jpeg).ok()?;
-        fs::write(&out_path, buf.into_inner()).ok()?;
-        Some(out_path.to_string_lossy().to_string())
-    }
-
-    pub fn copy_custom_cover(&self, series_id: i64, src_path: &Path) -> Option<String> {
-        let bytes = fs::read(src_path).ok()?;
-        let ts = now_ms();
-        self.save_cover_bytes(&format!("series-{series_id}-custom-{ts}"), &bytes)
-    }
-
-    pub fn save_data_url_cover(&self, key: &str, data_url: &str) -> Option<String> {
-        let b64 = data_url.split(',').nth(1)?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-        self.save_cover_bytes(key, &bytes)
-    }
-
-    pub fn save_bookmark_thumb(&self, bookmark_key: &str, data_url: &str) -> Option<String> {
-        let _ = fs::create_dir_all(&self.bookmarks_dir);
-        let b64 = data_url.split(',').nth(1)?;
-        let bytes = base64::engine::general_purpose::STANDARD.decode(b64).ok()?;
-        let img = image::load_from_memory(&bytes).ok()?;
-        let resized = if img.width() > 320 {
-            let new_h = ((img.height() as f64) * (320.0 / img.width() as f64)).round() as u32;
-            img.resize(320, new_h.max(1), FilterType::Triangle)
-        } else {
-            img
-        };
-        let out_path = self.bookmarks_dir.join(format!("{bookmark_key}.jpg"));
-        let mut buf = Cursor::new(Vec::new());
-        resized.to_rgb8().write_to(&mut buf, ImageFormat::Jpeg).ok()?;
-        fs::write(&out_path, buf.into_inner()).ok()?;
-        Some(out_path.to_string_lossy().to_string())
-    }
-
-    pub fn remove_file_if_exists(&self, path: Option<&str>) {
-        if let Some(p) = path {
-            let _ = fs::remove_file(p);
-        }
     }
 
     pub fn clear_all(&self) {
-        let _ = fs::remove_dir_all(&self.covers_dir);
-        let _ = fs::remove_dir_all(&self.bookmarks_dir);
+        let _ = fs::remove_dir_all(&self.root);
         let _ = fs::create_dir_all(&self.covers_dir);
-        let _ = fs::create_dir_all(&self.bookmarks_dir);
+        let _ = fs::create_dir_all(&self.thumbs_dir);
     }
 
     pub fn size_bytes(&self) -> u64 {
-        let mut total = 0u64;
-        for entry in WalkDir::new(&self.root).into_iter().flatten() {
-            if entry.file_type().is_file() {
-                if let Ok(m) = entry.metadata() {
-                    total += m.len();
-                }
-            }
-        }
-        total
+        WalkDir::new(&self.root)
+            .into_iter()
+            .flatten()
+            .filter(|e| e.file_type().is_file())
+            .filter_map(|e| e.metadata().ok())
+            .map(|m| m.len())
+            .sum()
     }
 }
 
@@ -105,4 +124,16 @@ pub fn now_ms() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hash_is_stable_and_distinct() {
+        assert_eq!(stable_hash("chapter:a"), stable_hash("chapter:a"));
+        assert_ne!(stable_hash("chapter:a"), stable_hash("chapter:b"));
+        assert_eq!(stable_hash("x").len(), 32);
+    }
 }

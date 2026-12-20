@@ -59,7 +59,7 @@ export function MetadataModal() {
     try {
       const yearNum = year.trim() ? parseInt(year.trim(), 10) : null;
       const ratingNum = rating.trim() ? Math.min(5, Math.max(0, parseFloat(rating.trim()))) : null;
-      await window.tanko.updateSeriesMetadata(editingSeries.id, {
+      await window.akasha.updateSeriesMetadata(editingSeries.id, {
         title: title.trim(),
         sortTitle: sortTitle.trim() || title.trim(),
         author,
@@ -84,9 +84,9 @@ export function MetadataModal() {
   };
 
   const handlePickCover = async () => {
-    const file = await window.tanko.pickImageFile();
+    const file = await window.akasha.pickImageFile();
     if (!file) return;
-    const saved = await window.tanko.setSeriesCoverFromFile(editingSeries.id, file);
+    const saved = await window.akasha.setSeriesCoverFromFile(editingSeries.id, file);
     if (saved) {
       setPreviewCover(saved);
       await refreshAll();
@@ -95,7 +95,7 @@ export function MetadataModal() {
   };
 
   const handleResetCover = async () => {
-    const saved = await window.tanko.resetSeriesCover(editingSeries.id);
+    const saved = await window.akasha.resetSeriesCover(editingSeries.id);
     setPreviewCover(saved);
     await refreshAll();
     toast('Cover reset to default', 'info');
@@ -105,7 +105,7 @@ export function MetadataModal() {
     if (!title.trim()) return;
     setFetching(true);
     try {
-      const res = await window.tanko.previewOnlineMetadata(
+      const res = await window.akasha.previewOnlineMetadata(
         title.trim(),
         editingSeries.path,
         isNsfw

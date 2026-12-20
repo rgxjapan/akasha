@@ -34,7 +34,7 @@ export function OnlineLibraryView() {
   const onlineLang = settings?.onlineLanguage ?? 'prefer_en';
 
   useEffect(() => {
-    window.tanko.getOnlineGenres().then(setGenres).catch(() => {});
+    window.akasha.getOnlineGenres().then(setGenres).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -48,7 +48,7 @@ export function OnlineLibraryView() {
       if (append) setLoadingMore(true);
       else setLoading(true);
       try {
-        const res = await window.tanko.browseOnline({
+        const res = await window.akasha.browseOnline({
           source,
           sort,
           query: debouncedQuery || undefined,

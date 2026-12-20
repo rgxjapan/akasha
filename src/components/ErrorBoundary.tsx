@@ -14,7 +14,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error): void {
-    console.error('Tankō UI ErrorBoundary:', error);
+    console.error('Akasha UI ErrorBoundary:', error);
   }
 
   render() {
@@ -44,7 +44,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
               window.location.reload();
             }}
           >
-            <RotateCcw size={14} /> Reload Tankō
+            <RotateCcw size={14} /> Reload Akasha
           </button>
         </div>
       );

@@ -42,7 +42,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
     setDetail(null);
     setDownloaded({});
     setLangFilter('auto');
-    window.tanko
+    window.akasha
       .getOnlineMangaDetail(initialItem, includeNsfw)
       .then(async (res) => {
         if (!alive) return;
@@ -56,7 +56,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
         }
         // Check which chapters are already downloaded locally on disk
         if (res.chapters.length > 0) {
-          const savedIds = await window.tanko
+          const savedIds = await window.akasha
             .checkDownloadedOnlineChapters(
               res.item.title,
               res.chapters.map((c) => ({ id: c.id, chapter: c.chapter, title: c.title }))
@@ -81,7 +81,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
   }, [initialItem, includeNsfw, preferredLang, toast]);
 
   useEffect(() => {
-    return window.tanko.onOnlineDownloadProgress((p) => {
+    return window.akasha.onOnlineDownloadProgress((p) => {
       setDownloading((prev) => ({
         ...prev,
         [p.chapterId]: { cur: p.current, tot: p.total },
@@ -104,7 +104,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
     if (downloading[ch.id]) return;
     setDownloading((prev) => ({ ...prev, [ch.id]: { cur: 0, tot: ch.pages } }));
     try {
-      const res = await window.tanko.downloadOnlineChapter(item, ch);
+      const res = await window.akasha.downloadOnlineChapter(item, ch);
       setDownloaded((prev) => ({ ...prev, [ch.id]: true }));
       // Refresh silently only if already viewing local later; no noisy toast/rescan storm
       void refreshAll;
@@ -255,7 +255,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
             {mangadexUrl && (
               <button
                 className="btn btn-secondary"
-                onClick={() => window.tanko.openExternal(mangadexUrl)}
+                onClick={() => window.akasha.openExternal(mangadexUrl)}
               >
                 <ExternalLink size={14} /> Open on MangaDex
               </button>
@@ -318,7 +318,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
           {mangadexUrl && (
             <button
               className="btn btn-secondary btn-sm"
-              onClick={() => window.tanko.openExternal(mangadexUrl)}
+              onClick={() => window.akasha.openExternal(mangadexUrl)}
             >
               <ExternalLink size={13} /> Check on MangaDex
             </button>

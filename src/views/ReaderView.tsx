@@ -14,6 +14,8 @@ import {
   Loader2,
   Maximize2,
   Minimize2,
+  Pause,
+  Play,
   RotateCcw,
   Rows3,
   SlidersHorizontal,
@@ -22,7 +24,8 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
-import { formatLabel } from '@/lib/api';
+import { animateAutoSlide } from '@/lib/slideAnimation';
+import { formatLabel, akashaUrl } from '@/lib/api';
 import { loadPdfDocument, renderPdfPageToDataUrl } from '@/lib/pdf';
 import type {
   Bookmark as BookmarkType,
@@ -69,6 +72,16 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   const [drawer, setDrawer] = useState<'none' | 'chapters' | 'settings'>('none');
   const [showThumbStrip, setShowThumbStrip] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [autoSlide, setAutoSlide] = useState(false);
+  const [autoSlideSec, setAutoSlideSec] = useState(() =>
+    Math.max(1, Math.min(60, settings?.autoSlideIntervalSec ?? 5))
+  );
+
+  useEffect(() => {
+    if (settings?.autoSlideIntervalSec != null) {
+      setAutoSlideSec(Math.max(1, Math.min(60, settings.autoSlideIntervalSec)));
+    }
+  }, [settings?.autoSlideIntervalSec]);
 
   // Zoom & Pan
   const [zoom, setZoom] = useState(1);
@@ -84,6 +97,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   const [pdfUrls, setPdfUrls] = useState<Record<number, string>>({});
 
   const webtoonRef = useRef<HTMLDivElement | null>(null);
+  const spreadRef = useRef<HTMLDivElement | null>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
   const saveTimerRef = useRef<NodeJS.Timeout | null>(null);
   const didInitialScrollRef = useRef(false);
@@ -112,7 +126,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
 
     (async () => {
       try {
-        const payload = await window.tanko.openChapterReader(currentChapterId);
+        const payload = await window.akasha.openChapterReader(currentChapterId);
         if (!alive) return;
         if (!payload) {
           setError('Chapter not found or could not be opened.');
@@ -141,13 +155,13 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           const end = isSplit ? Math.min(pdfDoc.numPages, payload.chapter.pageEnd!) : pdfDoc.numPages;
           const total = Math.max(0, end - start);
           if (!isSplit && total !== payload.chapter.pageCount) {
-            await window.tanko.updateChapterPageCount(payload.chapter.id, total);
+            await window.akasha.updateChapterPageCount(payload.chapter.id, total);
             setChapter((prev) => (prev ? { ...prev, pageCount: total } : prev));
           }
           finalPages = Array.from({ length: total }, (_, idx) => ({
             index: idx,
             name: `Page ${idx + 1}`,
-            url: `tanko://pdf/${payload.chapter.id}#page=${start + idx + 1}`,
+            url: akashaUrl(`pdf/${payload.chapter.id}#page=${start + idx + 1}`),
             isPdf: true,
           }));
         }
@@ -175,8 +189,8 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   }, [currentChapterId]);
 
   useEffect(() => {
-    window.tanko.isFullscreen().then(setIsFullscreen).catch(() => {});
-    const off = window.tanko.onFullscreenChanged((fs) => setIsFullscreen(fs));
+    window.akasha.isFullscreen().then(setIsFullscreen).catch(() => {});
+    const off = window.akasha.onFullscreenChanged((fs) => setIsFullscreen(fs));
     return off;
   }, []);
 
@@ -239,7 +253,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
       if (!chapter || pages.length === 0) return;
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => {
-        window.tanko
+        window.akasha
           .saveReadingProgress({
             chapterId: chapter.id,
             currentPage: pg,
@@ -328,6 +342,55 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     setPageIndex((p) => Math.min(pages.length - 1, p + step));
   }, [pageIndex, pages.length, mode, displayedIndices.length, nextChapter, toast]);
 
+  // Auto-Slide / Auto-Scroll timer
+  useEffect(() => {
+    if (!autoSlide || loading || pages.length === 0 || drawer !== 'none') return;
+    const ms = Math.max(1, autoSlideSec) * 1000;
+    const timer = window.setInterval(() => {
+      if (mode === 'webtoon') {
+        const el = webtoonRef.current;
+        if (!el) return;
+        const atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 8;
+        if (atBottom) {
+          if (nextChapter) {
+            setCurrentChapterId(nextChapter.id);
+            toast(`Opened ${nextChapter.title}`, 'info');
+          } else {
+            setAutoSlide(false);
+            toast('Finished chapter!', 'success');
+          }
+        } else {
+          const stepPx = Math.max(240, Math.round(el.clientHeight * 0.75));
+          el.scrollBy({ top: stepPx, behavior: 'smooth' });
+        }
+        return;
+      }
+
+      const step = mode === 'double' ? displayedIndices.length : 1;
+      if (pageIndex + step >= pages.length && !nextChapter) {
+        setAutoSlide(false);
+        toast('Finished chapter!', 'success');
+        return;
+      }
+      animateAutoSlide(spreadRef.current, direction);
+      goNext();
+    }, ms);
+    return () => window.clearInterval(timer);
+  }, [
+    autoSlide,
+    autoSlideSec,
+    loading,
+    pages.length,
+    drawer,
+    mode,
+    pageIndex,
+    displayedIndices.length,
+    nextChapter,
+    goNext,
+    toast,
+    direction,
+  ]);
+
   const jumpToPage = useCallback(
     (idx: number) => {
       const clamped = Math.max(0, Math.min(pages.length - 1, idx));
@@ -366,11 +429,11 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         (b) => b.chapterId === chapter.id && b.pageIndex === pageIndex
       );
       if (existing) {
-        await window.tanko.removeBookmark(existing.id);
+        await window.akasha.removeBookmark(existing.id);
         setBookmarks((prev) => prev.filter((b) => b.id !== existing.id));
         toast('Bookmark removed', 'info');
       } else {
-        const bm = await window.tanko.addBookmark({
+        const bm = await window.akasha.addBookmark({
           seriesId: series.id,
           chapterId: chapter.id,
           pageIndex,
@@ -385,13 +448,13 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   }, [series, chapter, bookmarks, pageIndex, pdfUrls, toast]);
 
   const toggleFullscreen = useCallback(async () => {
-    const next = await window.tanko.toggleFullscreen();
+    const next = await window.akasha.toggleFullscreen();
     setIsFullscreen(next);
   }, []);
 
   const handleClose = useCallback(async () => {
     if (chapter && pages.length > 0) {
-      await window.tanko
+      await window.akasha
         .saveReadingProgress({
           chapterId: chapter.id,
           currentPage: pageIndex,
@@ -401,7 +464,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         .catch(() => {});
     }
     if (isFullscreen) {
-      await window.tanko.toggleFullscreen().catch(() => {});
+      await window.akasha.toggleFullscreen().catch(() => {});
     }
     closeReader();
   }, [chapter, pages.length, pageIndex, isFullscreen, closeReader]);
@@ -466,6 +529,12 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         setHudVisible(true);
       } else if (key === 's') {
         setDrawer((d) => (d === 'settings' ? 'none' : 'settings'));
+      } else if (key === 'p') {
+        setAutoSlide((v) => {
+          const next = !v;
+          toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
+          return next;
+        });
       } else if (key === 'h') {
         setHudVisible((v) => !v);
       } else if (e.key === '=' || e.key === '+') {
@@ -496,6 +565,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     handleClose,
     toast,
     setShowShortcuts,
+    autoSlideSec,
   ]);
 
   // Webtoon scroll tracker
@@ -736,6 +806,22 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           </button>
 
           <button
+            className={`reader-hud-btn ${autoSlide ? 'active' : ''}`}
+            style={{ width: 'auto', padding: '0 9px', fontSize: 11.5, fontWeight: 650, gap: 5 }}
+            onClick={() =>
+              setAutoSlide((v) => {
+                const next = !v;
+                toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
+                return next;
+              })
+            }
+            title={`Auto-slide every ${autoSlideSec}s (P)`}
+          >
+            {autoSlide ? <Pause size={13} /> : <Play size={13} />}
+            {autoSlide ? `${autoSlideSec}s` : 'Auto'}
+          </button>
+
+          <button
             className={`reader-hud-btn ${isBookmarked ? 'active' : ''}`}
             onClick={toggleBookmark}
             title="Bookmark page (B)"
@@ -899,6 +985,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           }}
         >
           <div
+            ref={spreadRef}
             style={{
               display: 'flex',
               alignItems: 'center',
@@ -1182,7 +1269,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
               <button
                 className="btn btn-subtle"
                 style={{ marginTop: 10, color: 'rgba(255,255,255,0.75)' }}
-                onClick={() => window.tanko.revealInExplorer(chapter.path)}
+                onClick={() => window.akasha.revealInExplorer(chapter.path)}
               >
                 <ExternalLink size={14} /> Open file in Explorer
               </button>
@@ -1317,6 +1404,38 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <span style={{ fontSize: 13 }}>Grayscale (Ink Mode)</span>
                 <button className={`toggle ${grayscale ? 'on' : ''}`} onClick={() => setGrayscale((v) => !v)} />
+              </div>
+            </div>
+
+            <div style={{ borderTop: '1px solid rgba(255,255,255,0.1)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'rgba(255,255,255,0.6)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                  Auto-Slide
+                </span>
+                <button
+                  className={`toggle ${autoSlide ? 'on' : ''}`}
+                  onClick={() => setAutoSlide((v) => !v)}
+                  aria-label="Toggle auto-slide"
+                />
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, marginBottom: 6 }}>
+                  <span>Scroll / Page Delay</span>
+                  <span>{autoSlideSec}s</span>
+                </div>
+                <input
+                  type="range"
+                  className="reader-range"
+                  min={1}
+                  max={60}
+                  value={autoSlideSec}
+                  onChange={(e) => {
+                    const val = Number(e.target.value);
+                    setAutoSlideSec(val);
+                    updateSettings({ autoSlideIntervalSec: val });
+                  }}
+                />
               </div>
             </div>
           </div>
