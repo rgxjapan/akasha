@@ -1156,6 +1156,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           .sort((a, b) => b.lastReadAt - a.lastReadAt)[0];
 
         if (localPick && (!onlinePick || (localPick.lastReadAt ?? 0) >= onlinePick.lastReadAt)) {
+          setAppMode('local');
+          setSelectedOnlineItem(null);
+          setSelectedSeriesId(localPick.id);
           setActiveOnlineReader(null);
           setActiveReaderChapter({
             chapterId: localPick.resumeChapterId as number,
@@ -1163,6 +1166,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           });
           openedTitle = localPick.title;
         } else if (onlinePick) {
+          setAppMode('online');
+          setSelectedSeriesId(null);
+          setSelectedOnlineItem(onlinePick.manga);
           setActiveReaderChapter(null);
           setActiveOnlineReader({
             manga: onlinePick.manga,
