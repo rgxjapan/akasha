@@ -149,7 +149,9 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
           ? 'WeebCentral'
           : item.source === 'nhentai'
             ? 'nhentai'
-            : 'MangaDex';
+            : item.source === 'mangapill'
+              ? 'MangaPill'
+              : 'MangaDex';
 
   const externalUrl =
     detail?.sourceUrl ??
@@ -402,7 +404,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-tertiary)', marginTop: 2 }}>
                     {[
-                      `${ch.pages} pages`,
+                      ch.pages > 0 ? `${ch.pages} pages` : '',
                       ch.scanlationGroup,
                       ch.publishedAt ? new Date(ch.publishedAt).toLocaleDateString() : '',
                     ]

@@ -143,7 +143,7 @@ export function TitleBar() {
           <button
             className={`mode-toggle-btn ${appMode === 'online' ? 'active' : ''}`}
             onClick={() => setAppMode('online')}
-            title="Browse online (AniList + MangaDex)"
+            title="Browse online"
           >
             <Globe size={12} />
             <span>Online</span>

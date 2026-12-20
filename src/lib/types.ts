@@ -191,7 +191,7 @@ export interface LibraryStats {
   dbSizeBytes: number;
 }
 
-export type OnlineSource = 'anilist' | 'mangadex' | 'comick' | 'weebcentral' | 'nhentai';
+export type OnlineSource = 'anilist' | 'mangadex' | 'comick' | 'weebcentral' | 'mangapill' | 'nhentai';
 export type OnlineFeedSort = 'trending' | 'popular' | 'top_rated' | 'latest';
 
 export interface OnlineMangaItem {
