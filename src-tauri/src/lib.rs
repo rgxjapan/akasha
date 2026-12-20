@@ -1324,32 +1324,58 @@ async fn handle_protocol_request(app: AppHandle, request: tauri::http::Request<V
             let Some(target) = query_param(&query, "url").filter(|u| is_allowed_online_image_url(u)) else {
                 return respond_text(StatusCode::FORBIDDEN, "Forbidden image host");
             };
-            let fetched = state
-                .http
-                .get(&target)
-                .header(header::USER_AGENT, BROWSER_USER_AGENT)
-                .timeout(Duration::from_secs(15))
-                .send()
-                .await;
-            match fetched {
-                Ok(resp) if resp.status().is_success() => {
-                    let mime = resp
-                        .headers()
-                        .get(header::CONTENT_TYPE)
-                        .and_then(|v| v.to_str().ok())
-                        .unwrap_or("image/jpeg")
-                        .to_string();
-                    match resp.bytes().await {
-                        Ok(bytes) => respond(StatusCode::OK, &mime, "public, max-age=86400", bytes.to_vec()),
-                        Err(_) => respond_text(StatusCode::BAD_GATEWAY, "Upstream read error"),
-                    }
+            let candidates = online_image_candidates(&target);
+            let mut last_status = StatusCode::BAD_GATEWAY;
+            for (idx, candidate) in candidates.iter().enumerate() {
+                if !is_allowed_online_image_url(candidate) {
+                    continue;
                 }
-                Ok(resp) => respond_text(
-                    StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY),
-                    "Upstream error",
-                ),
-                Err(_) => respond_text(StatusCode::BAD_GATEWAY, "Upstream unreachable"),
+                let referer = online_image_referer(candidate);
+                for attempt in 0..=1 {
+                    let mut req = state
+                        .http
+                        .get(candidate)
+                        .header(header::USER_AGENT, BROWSER_USER_AGENT)
+                        .timeout(Duration::from_secs(15));
+                    if let Some(ref_url) = referer {
+                        req = req.header(header::REFERER, ref_url);
+                    }
+                    match req.send().await {
+                        Ok(resp) if resp.status().is_success() => {
+                            let mime = resp
+                                .headers()
+                                .get(header::CONTENT_TYPE)
+                                .and_then(|v| v.to_str().ok())
+                                .unwrap_or("image/jpeg")
+                                .to_string();
+                            if let Ok(bytes) = resp.bytes().await {
+                                return respond(StatusCode::OK, &mime, "public, max-age=86400", bytes.to_vec());
+                            }
+                            last_status = StatusCode::BAD_GATEWAY;
+                        }
+                        Ok(resp) => {
+                            let code = resp.status().as_u16();
+                            last_status = StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY);
+                            if (code == 429 || code >= 500) && attempt == 0 {
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                                continue;
+                            }
+                            if idx + 1 < candidates.len() {
+                                break;
+                            }
+                        }
+                        Err(_) => {
+                            last_status = StatusCode::BAD_GATEWAY;
+                            if attempt == 0 {
+                                tokio::time::sleep(Duration::from_millis(200)).await;
+                                continue;
+                            }
+                        }
+                    }
+                    break;
+                }
             }
+            respond_text(last_status, "Upstream error")
         }
 
         // /page/<chapterId>/<pageIndex>: index is relative to the chapter's own page range
@@ -1388,6 +1414,59 @@ async fn handle_protocol_request(app: AppHandle, request: tauri::http::Request<V
 
         _ => respond_text(StatusCode::NOT_FOUND, "Unknown akasha route"),
     }
+}
+
+fn online_image_referer(url: &str) -> Option<&'static str> {
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host = parsed.host_str()?.to_lowercase();
+    if host.ends_with("mangadex.org") || host.ends_with("mangadex.network") {
+        Some("https://mangadex.org/")
+    } else if host.ends_with("nhentai.net") {
+        Some("https://nhentai.net/")
+    } else if host.ends_with("comick.pictures") {
+        Some("https://comick.dev/")
+    } else if host.ends_with("anilist.co") {
+        Some("https://anilist.co/")
+    } else if host.ends_with("weebcentral.com")
+        || host.ends_with("compsci88.com")
+        || host.ends_with("lastation.us")
+        || host.ends_with("planeptune.us")
+        || host.ends_with("lowee.us")
+        || host.ends_with("leanbox.us")
+        || host.ends_with("gamindustri.us")
+        || host.ends_with("nep-cdn.com")
+    {
+        Some("https://weebcentral.com/")
+    } else {
+        None
+    }
+}
+
+fn online_image_candidates(url: &str) -> Vec<String> {
+    let mut out = vec![url.to_string()];
+    if let Ok(parsed) = reqwest::Url::parse(url) {
+        if let Some(host) = parsed.host_str().map(str::to_lowercase) {
+            if host.ends_with(".nhentai.net") {
+                let fallbacks: &[&str] = if host.starts_with('t') {
+                    &["t.nhentai.net", "t2.nhentai.net", "t7.nhentai.net", "t3.nhentai.net"]
+                } else {
+                    &["i.nhentai.net", "i2.nhentai.net", "i7.nhentai.net", "i3.nhentai.net"]
+                };
+                for alt in fallbacks {
+                    if *alt != host {
+                        let mut cloned = parsed.clone();
+                        if cloned.set_host(Some(alt)).is_ok() {
+                            out.push(cloned.to_string());
+                        }
+                    }
+                }
+            } else if host.ends_with("compsci88.com") && url.contains("/cover/normal/") && url.ends_with(".webp") {
+                let fallback = url.replace("/cover/normal/", "/cover/fallback/").replace(".webp", ".jpg");
+                out.push(fallback);
+            }
+        }
+    }
+    out
 }
 
 // ==================== FIRST RUN ====================

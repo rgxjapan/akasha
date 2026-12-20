@@ -54,8 +54,10 @@ pub fn is_allowed_online_image_url(raw_url: &str) -> bool {
     }
     let Some(host) = parsed.host_str().map(str::to_lowercase) else { return false };
     host == "uploads.mangadex.org"
-        || host == "s4.anilist.co"
+        || host.ends_with(".mangadex.org")
         || host.ends_with(".mangadex.network")
+        || host == "s4.anilist.co"
+        || host.ends_with(".anilist.co")
         || host == "meo.comick.pictures"
         || host.ends_with(".comick.pictures")
         || host == "nhentai.net"
@@ -1175,6 +1177,15 @@ fn map_nhentai_list_item(g: &Value) -> Option<OnlineMangaItem> {
     })
 }
 
+fn parse_nhentai_code(query: &str) -> Option<i64> {
+    let trimmed = query.trim().trim_start_matches('#').trim();
+    if (4..=7).contains(&trimmed.len()) && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        trimmed.parse::<i64>().ok().filter(|&id| id > 0)
+    } else {
+        None
+    }
+}
+
 async fn browse_nhentai(http: &Client, params: &OnlineBrowseParams) -> OnlineBrowseResult {
     let page = params.page.unwrap_or(1).max(1);
     if !params.include_nsfw.unwrap_or(false) {
@@ -1182,6 +1193,16 @@ async fn browse_nhentai(http: &Client, params: &OnlineBrowseParams) -> OnlineBro
     }
 
     let query_text = params.query.as_deref().map(str::trim).unwrap_or("");
+    if page == 1 {
+        if let Some(code) = parse_nhentai_code(query_text) {
+            if let Some(g) = get_json(http, &format!("{NHENTAI_API}/galleries/{code}"), TIMEOUT_MS, RETRIES).await {
+                if let (Some(item), _, _) = map_nhentai_gallery(&g) {
+                    return OnlineBrowseResult { items: vec![item], page: 1, has_next_page: false };
+                }
+            }
+            return OnlineBrowseResult { items: Vec::new(), page: 1, has_next_page: false };
+        }
+    }
     let genre_text = params.genre.as_deref().filter(|g| !g.is_empty() && *g != "all");
     let use_latest_feed = query_text.is_empty() && genre_text.is_none() && params.sort == "latest";
 
@@ -1227,6 +1248,13 @@ async fn fetch_nhentai_detail(http: &Client, nh_id: &str) -> (Option<OnlineManga
         return (None, Vec::new(), Vec::new());
     };
     let Some(g) = get_json(http, &format!("{NHENTAI_API}/galleries/{id}"), TIMEOUT_MS, RETRIES).await else {
+        return (None, Vec::new(), Vec::new());
+    };
+    map_nhentai_gallery(&g)
+}
+
+fn map_nhentai_gallery(g: &Value) -> (Option<OnlineMangaItem>, Vec<OnlineChapter>, Vec<String>) {
+    let Some(id) = g.get("id").and_then(Value::as_i64).filter(|&id| id > 0) else {
         return (None, Vec::new(), Vec::new());
     };
 
@@ -1697,6 +1725,7 @@ mod tests {
     #[test]
     fn image_host_allow_list() {
         assert!(is_allowed_online_image_url("https://uploads.mangadex.org/covers/a/b.jpg"));
+        assert!(is_allowed_online_image_url("https://s2.anilist.co/file/anilistcdn/media/manga/cover/large/x.jpg"));
         assert!(is_allowed_online_image_url("https://abc.mangadex.network/data/x/1.png"));
         assert!(is_allowed_online_image_url("https://meo.comick.pictures/2zB1b.jpg"));
         assert!(is_allowed_online_image_url("https://t3.nhentai.net/galleries/123/thumb.webp"));
@@ -1752,6 +1781,11 @@ mod tests {
         assert_eq!(wc_items.len(), 1);
         assert_eq!(wc_items[0].key, "wc:01J76XYBK4HFZMAWWKX52WN8PK");
         assert_eq!(wc_items[0].title, "Naruto (Color)");
+
+        assert_eq!(parse_nhentai_code("706958"), Some(706958));
+        assert_eq!(parse_nhentai_code(" #473755 "), Some(473755));
+        assert_eq!(parse_nhentai_code("naruto"), None);
+        assert_eq!(parse_nhentai_code("12"), None);
     }
 
     #[test]

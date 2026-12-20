@@ -5,6 +5,8 @@ import { titleGradient } from '@/lib/api';
 import { EmptyState } from '@/components/EmptyState';
 import type { OnlineFeedSort, OnlineMangaItem, OnlineSource } from '@/lib/types';
 
+let lastAutoOpenedNhCode = '';
+
 export function OnlineLibraryView() {
   const {
     searchQuery,
@@ -42,11 +44,20 @@ export function OnlineLibraryView() {
     return () => clearTimeout(t);
   }, [searchQuery]);
 
+  useEffect(() => {
+    if (debouncedQuery !== lastAutoOpenedNhCode) {
+      lastAutoOpenedNhCode = '';
+    }
+  }, [debouncedQuery]);
+
   const fetchPage = useCallback(
     async (targetPage: number, append: boolean) => {
       const seq = ++fetchSeqRef.current;
       if (append) setLoadingMore(true);
-      else setLoading(true);
+      else {
+        setLoading(true);
+        setFailedCovers({});
+      }
       try {
         const res = await window.akasha.browseOnline({
           source,
@@ -62,6 +73,17 @@ export function OnlineLibraryView() {
         setItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setPage(res.page);
         setHasNextPage(res.hasNextPage);
+        if (
+          !append &&
+          targetPage === 1 &&
+          source === 'nhentai' &&
+          /^#?\d{4,7}$/.test(debouncedQuery) &&
+          res.items.length === 1 &&
+          lastAutoOpenedNhCode !== debouncedQuery
+        ) {
+          lastAutoOpenedNhCode = debouncedQuery;
+          openOnlineSeries(res.items[0]);
+        }
       } catch {
         if (seq !== fetchSeqRef.current) return;
         toast('Could not load online catalog. Check your connection.', 'error');
@@ -72,7 +94,7 @@ export function OnlineLibraryView() {
         }
       }
     },
-    [source, sort, debouncedQuery, genre, includeNsfw, onlineLang, toast]
+    [source, sort, debouncedQuery, genre, includeNsfw, onlineLang, openOnlineSeries, toast]
   );
 
   useEffect(() => {
