@@ -143,6 +143,7 @@ export interface AppSettings {
   showNsfw: boolean;
   showOnlineNsfw: boolean;
   panicHotkey: string;
+  panicRestoreNsfwReader: boolean;
   autoSlideIntervalSec: number;
   onlineLanguage: 'prefer_en' | 'en' | 'all';
   appMode: 'local' | 'online';
@@ -414,6 +415,8 @@ export interface AkashaApi {
   ) => Promise<string | null>;
   resetSeriesCover: (seriesId: number) => Promise<string | null>;
   markSeriesRead: (seriesId: number, isCompleted: boolean) => Promise<void>;
+  clearSeriesReadHistory: (seriesId: number) => Promise<void>;
+  deleteLocalSeries: (seriesId: number) => Promise<void>;
   getChaptersBySeries: (seriesId: number) => Promise<Chapter[]>;
   openChapterReader: (chapterId: number) => Promise<ReaderStatePayload | null>;
   saveReadingProgress: (input: {

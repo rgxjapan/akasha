@@ -159,6 +159,22 @@ export function SettingsView() {
 
         <div className="settings-card">
           <div>
+            <div className="settings-card-title">Panic Key Switch-Back Mode</div>
+            <div className="settings-card-desc">
+              When enabled, pressing the panic key again after switching away from an 18+ manga re-enables NSFW and jumps straight back to the exact page you were reading
+            </div>
+          </div>
+          <button
+            className={`toggle ${settings.panicRestoreNsfwReader ? 'on' : ''}`}
+            onClick={() =>
+              updateSettings({ panicRestoreNsfwReader: !settings.panicRestoreNsfwReader })
+            }
+            aria-label="Toggle panic key switch-back mode"
+          />
+        </div>
+
+        <div className="settings-card">
+          <div>
             <div className="settings-card-title">Auto-Detect NSFW on Import</div>
             <div className="settings-card-desc">
               {nsfwScanStatus

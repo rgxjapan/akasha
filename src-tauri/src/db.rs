@@ -1212,6 +1212,31 @@ impl AkashaDb {
         }
     }
 
+    pub fn clear_series_read_history(&self, series_id: i64) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = conn.execute(
+                "UPDATE chapters SET current_page = 0, scroll_progress = 0, is_completed = 0, last_read_at = NULL WHERE series_id = ?1",
+                params![series_id],
+            );
+            let _ = conn.execute("UPDATE series SET last_read_at = NULL WHERE id = ?1", params![series_id]);
+        }
+    }
+
+    pub fn delete_local_series(&self, series_id: i64) -> Option<(i64, String)> {
+        let conn = self.conn.lock().ok()?;
+        let row: Option<(i64, String)> = conn
+            .query_row(
+                "SELECT library_id, path FROM series WHERE id = ?1",
+                params![series_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .ok();
+        if row.is_some() {
+            let _ = conn.execute("DELETE FROM series WHERE id = ?1", params![series_id]);
+        }
+        row
+    }
+
     pub fn mark_series_read(&self, series_id: i64, is_completed: bool) {
         let Ok(conn) = self.conn.lock() else { return };
         let now = now_ms();

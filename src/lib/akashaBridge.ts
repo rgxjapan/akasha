@@ -140,6 +140,10 @@ export function initAkashaBridge(): void {
     resetSeriesCover: (seriesId) => invoke('series_reset_cover', { seriesId }),
     markSeriesRead: (seriesId, isCompleted) =>
       invoke('series_mark_read', { seriesId, isCompleted }),
+    clearSeriesReadHistory: (seriesId) =>
+      invoke('series_clear_read_history', { seriesId }),
+    deleteLocalSeries: (seriesId) =>
+      invoke('series_delete_local', { seriesId }),
 
     // Chapters & Reader
     getChaptersBySeries: (seriesId) => invoke('chapters_by_series', { seriesId }),

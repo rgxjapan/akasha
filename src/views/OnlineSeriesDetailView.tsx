@@ -114,17 +114,63 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
   const handleDownload = async (ch: OnlineChapter) => {
     if (downloading[ch.id]) return;
     setDownloading((prev) => ({ ...prev, [ch.id]: { cur: 0, tot: ch.pages } }));
+
+    // Build candidate (chapter, providerLabel) pairs across all available chapterSources
+    // matching this chapter number, preferring highest page count then MangaDex > WeebCentral > MangaPill.
+    const normNum = (v: string | null) => (v ? v.trim().replace(/^0+(?=\d)/, '') : '');
+    const targetNum = normNum(ch.chapter);
+    const sourcePriority = (src: string) =>
+      src === 'mangadex' ? 3 : src === 'weebcentral' ? 2 : src === 'mangapill' ? 1 : 0;
+
+    type Candidate = { chapter: OnlineChapter; label: string; prio: number };
+    const candidates: Candidate[] = [];
+    const seenIds = new Set<string>();
+
+    if (chapterSources.length > 0 && targetNum) {
+      for (const src of chapterSources) {
+        const match = src.chapters.find(
+          (c) => normNum(c.chapter) === targetNum && (c.language === ch.language || c.language === 'en')
+        );
+        if (match && !seenIds.has(match.id)) {
+          seenIds.add(match.id);
+          candidates.push({ chapter: match, label: src.label, prio: sourcePriority(src.source) });
+        }
+      }
+      candidates.sort((a, b) => {
+        if (b.chapter.pages !== a.chapter.pages) return b.chapter.pages - a.chapter.pages;
+        return b.prio - a.prio;
+      });
+    }
+    if (!seenIds.has(ch.id)) {
+      const fallbackLabel =
+        activeSourceObj?.label ??
+        (ch.id.startsWith('wc:')
+          ? 'WeebCentral'
+          : ch.id.startsWith('mp:')
+            ? 'MangaPill'
+            : ch.id.startsWith('nh:')
+              ? 'nhentai'
+              : 'MangaDex');
+      candidates.unshift({ chapter: ch, label: fallbackLabel, prio: 0 });
+    }
+
     try {
-      const res = await window.akasha.downloadOnlineChapter(item, ch);
-      setDownloaded((prev) => ({ ...prev, [ch.id]: true }));
-      // Refresh silently only if already viewing local later; no noisy toast/rescan storm
-      void refreshAll;
-      toast(
-        `Saved Ch. ${ch.chapter ?? '?'} (${res.pageCount}p) to Local Downloads`,
-        'success'
-      );
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Download failed', 'error');
+      let lastErr: unknown = null;
+      for (const cand of candidates) {
+        try {
+          const res = await window.akasha.downloadOnlineChapter(item, cand.chapter);
+          setDownloaded((prev) => ({ ...prev, [ch.id]: true, [cand.chapter.id]: true }));
+          void refreshAll;
+          toast(
+            `Saved Ch. ${ch.chapter ?? '?'} (${res.pageCount}p via ${cand.label}) to Local Downloads`,
+            'success'
+          );
+          return;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      toast(lastErr instanceof Error ? lastErr.message : 'Download failed across all providers', 'error');
     } finally {
       setDownloading((prev) => {
         const next = { ...prev };

@@ -74,26 +74,6 @@ where
     tokio::task::spawn_blocking(f).await.map_err(|e| e.to_string())
 }
 
-fn get_demo_library_path(app: &AppHandle) -> Option<String> {
-    let mut candidates = Vec::new();
-    if let Ok(res_dir) = app.path().resource_dir() {
-        candidates.push(res_dir.join("demo-library"));
-        candidates.push(res_dir.join("_up_").join("demo-library"));
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("demo-library"));
-        }
-    }
-    if let Ok(cwd) = std::env::current_dir() {
-        candidates.push(cwd.join("demo-library"));
-        if let Some(parent) = cwd.parent() {
-            candidates.push(parent.join("demo-library"));
-        }
-    }
-    candidates.into_iter().find(|c| c.is_dir()).map(|c| c.to_string_lossy().to_string())
-}
-
 fn downloads_root(app: &AppHandle, state: &AppState) -> PathBuf {
     app.path()
         .download_dir()
@@ -290,14 +270,13 @@ fn reveal_in_file_manager(target: &Path) {
 
 #[tauri::command]
 fn system_get_info(app: AppHandle, window: WebviewWindow) -> SystemInfo {
-    let demo_path = get_demo_library_path(&app);
     SystemInfo {
         is_dark: system_prefers_dark(Some(&window)),
         accent_color: system_accent_hex(),
         platform: "win32".to_string(),
         app_version: app.package_info().version.to_string(),
-        demo_library_available: demo_path.is_some(),
-        demo_library_path: demo_path,
+        demo_library_available: false,
+        demo_library_path: None,
     }
 }
 
@@ -464,11 +443,8 @@ async fn libraries_scan_one(app: AppHandle, state: State<'_, AppState>, id: i64,
 }
 
 #[tauri::command]
-async fn libraries_add_demo(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Option<LibraryFolder>> {
-    let Some(demo_path) = get_demo_library_path(&app) else {
-        return Ok(None);
-    };
-    add_and_scan_library(&app, &state, demo_path, Some("Demo Showcase".to_string()), true).await.map(Some)
+async fn libraries_add_demo(_app: AppHandle, _state: State<'_, AppState>) -> CmdResult<Option<LibraryFolder>> {
+    Ok(None)
 }
 
 #[tauri::command]
@@ -842,6 +818,39 @@ async fn series_reset_cover(app: AppHandle, state: State<'_, AppState>, series_i
 fn series_mark_read(app: AppHandle, state: State<'_, AppState>, series_id: i64, is_completed: bool) {
     state.db.mark_series_read(series_id, is_completed);
     emit_library_changed(&app);
+}
+
+#[tauri::command]
+fn series_clear_read_history(app: AppHandle, state: State<'_, AppState>, series_id: i64) {
+    state.db.clear_series_read_history(series_id);
+    emit_library_changed(&app);
+}
+
+#[tauri::command]
+fn series_delete_local(app: AppHandle, state: State<'_, AppState>, series_id: i64) -> CmdResult<()> {
+    let Some((lib_id, series_path)) = state.db.delete_local_series(series_id) else {
+        return Err("Series not found".into());
+    };
+    let lib_root = state
+        .db
+        .get_libraries()
+        .into_iter()
+        .find(|l| l.id == lib_id)
+        .map(|l| l.path);
+    let target = PathBuf::from(&series_path);
+    // Safety guard: never delete the library root itself, only a child series folder/file inside it.
+    let is_safe_child = lib_root
+        .as_deref()
+        .is_some_and(|root| !same_path(root, &series_path) && target.starts_with(Path::new(root)));
+    if is_safe_child && target.exists() {
+        if target.is_dir() {
+            std::fs::remove_dir_all(&target).map_err(|e| format!("Failed to delete folder: {e}"))?;
+        } else {
+            std::fs::remove_file(&target).map_err(|e| format!("Failed to delete file: {e}"))?;
+        }
+    }
+    emit_library_changed(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -1473,175 +1482,6 @@ fn online_image_candidates(url: &str) -> Vec<String> {
 
 // ==================== FIRST RUN ====================
 
-struct DemoMeta {
-    title: &'static str,
-    author: &'static str,
-    artist: &'static str,
-    publisher: &'static str,
-    year: i64,
-    status: &'static str,
-    synopsis: &'static str,
-    genres: &'static [&'static str],
-    tags: &'static [&'static str],
-    rating: f64,
-    direction: &'static str,
-    mode: &'static str,
-    favorite: bool,
-    /// Page to pre-open in the first chapter so "Continue Reading" is populated.
-    progress_page: Option<i64>,
-}
-
-const DEMO_META: &[DemoMeta] = &[
-    DemoMeta {
-        title: "Kurogane Horizon",
-        author: "Haruto Takahashi",
-        artist: "Mina Aoki",
-        publisher: "Akasha Press",
-        year: 2025,
-        status: "ongoing",
-        synopsis: "Above a drowned archipelago connected by iron monorails, courier Renji intercepts a weathered star-chart that points to the last unmapped cloud spire.",
-        genres: &["Sci-Fi", "Adventure", "Mystery"],
-        tags: &["Demo", "Airships", "Shonen", "High Contrast"],
-        rating: 4.9,
-        direction: "rtl",
-        mode: "single",
-        favorite: true,
-        progress_page: Some(2),
-    },
-    DemoMeta {
-        title: "Paper Lantern Alley",
-        author: "Yui Sato",
-        artist: "Yui Sato",
-        publisher: "Koma Editions",
-        year: 2024,
-        status: "completed",
-        synopsis: "Tucked between two towering commuter stations in Kyoto, a midnight bookshop opens only when rain strikes its cedar eaves—lending forgotten volumes to sleepless strangers.",
-        genres: &["Slice of Life", "Drama", "Supernatural"],
-        tags: &["Demo", "Cozy", "CBZ Archive", "ComicInfo"],
-        rating: 4.7,
-        direction: "rtl",
-        mode: "double",
-        favorite: true,
-        progress_page: Some(1),
-    },
-    DemoMeta {
-        title: "Solstice Meridian",
-        author: "Elena Vance",
-        artist: "Devon Park",
-        publisher: "Northstar Comics",
-        year: 2026,
-        status: "ongoing",
-        synopsis: "An architectural thriller serialized in crisp PDF format. Two cartographers race across glass desert observatories before the winter alignment erases every shadow.",
-        genres: &["Thriller", "Graphic Novel", "Architecture"],
-        tags: &["Demo", "PDF Format", "Full Color"],
-        rating: 4.6,
-        direction: "ltr",
-        mode: "single",
-        favorite: false,
-        progress_page: None,
-    },
-    DemoMeta {
-        title: "Driftwood Signal",
-        author: "Kenji Mori",
-        artist: "Hana Watanabe",
-        publisher: "Cobalt Scroll",
-        year: 2026,
-        status: "ongoing",
-        synopsis: "Designed for vertical webtoon scrolling: a coastal lighthouse technician begins decoding rhythmic amber flashes coming from beneath the breakwall at 3:14 AM.",
-        genres: &["Mystery", "Webtoon", "Sci-Fi"],
-        tags: &["Demo", "Webtoon Strip", "CB7 Archive"],
-        rating: 4.8,
-        direction: "ltr",
-        mode: "webtoon",
-        favorite: false,
-        progress_page: None,
-    },
-];
-
-/// On the very first launch, adds the bundled Demo Showcase library with starter metadata,
-/// a little reading progress and two collections, exactly like v1.
-pub fn seed_demo_library_on_first_run(db: &AkashaDb, cache: &CacheManager, demo_path: Option<&str>) {
-    if db.get_settings().onboarding_completed {
-        return;
-    }
-    let done = || {
-        db.update_settings(json!({ "onboardingCompleted": true }));
-    };
-    let Some(demo_path) = demo_path.filter(|_| db.get_libraries().is_empty()) else {
-        done();
-        return;
-    };
-    let Ok(lib) = db.add_library(demo_path, Some("Demo Showcase"), true) else {
-        done();
-        return;
-    };
-    let _ = scan_library(db, cache, &lib, false, true, &silent_progress);
-
-    let strings = |items: &[&str]| -> Vec<String> { items.iter().map(|s| s.to_string()).collect() };
-    let mut late_night: Vec<i64> = Vec::new();
-    let mut favorites: Vec<i64> = Vec::new();
-
-    for series in db.get_all_series() {
-        let Some(meta) = DEMO_META.iter().find(|m| m.title == series.title) else { continue };
-        db.update_series_metadata(
-            series.id,
-            &SeriesMetadataUpdate {
-                author: Some(meta.author.to_string()),
-                artist: Some(meta.artist.to_string()),
-                publisher: Some(meta.publisher.to_string()),
-                year: Some(Some(meta.year)),
-                status: Some(meta.status.to_string()),
-                synopsis: Some(meta.synopsis.to_string()),
-                genres: Some(strings(meta.genres)),
-                tags: Some(strings(meta.tags)),
-                rating: Some(Some(meta.rating)),
-                reading_direction: Some(Some(meta.direction.to_string())),
-                reading_mode: Some(Some(meta.mode.to_string())),
-                is_favorite: Some(meta.favorite),
-                ..Default::default()
-            },
-        );
-        if meta.genres.contains(&"Sci-Fi") || meta.genres.contains(&"Mystery") {
-            late_night.push(series.id);
-        }
-        if meta.favorite {
-            favorites.push(series.id);
-        }
-        if let (Some(page), Some(first)) = (meta.progress_page, db.get_chapters_by_series(series.id).first()) {
-            db.save_reading_progress(&SaveProgressInput {
-                chapter_id: first.id,
-                current_page: page.min((first.page_count - 1).max(0)),
-                scroll_progress: None,
-                is_completed: Some(false),
-            });
-        }
-    }
-
-    let add_collection = |name: &str, description: &str, accent: &str, ids: &[i64]| {
-        if ids.is_empty() {
-            return;
-        }
-        if let Ok(col) = db.create_collection(name, description, accent) {
-            for sid in ids {
-                db.toggle_series_in_collection(col.id, *sid);
-            }
-        }
-    };
-    add_collection(
-        "Late Night Reads",
-        "Atmospheric sci-fi and mystery volumes saved for quiet evenings.",
-        "#3B82F6",
-        &late_night,
-    );
-    add_collection(
-        "All-Time Favorites",
-        "Essential tankōbon editions worth re-reading anytime.",
-        "#F43F5E",
-        &favorites,
-    );
-    done();
-}
-
 /// v1 (Electron) kept its database and cover cache in %APPDATA%\<app name>. If this install has no
 /// database yet, carry that data over so an upgrade keeps the library, progress and settings.
 fn import_v1_user_data(app_data_dir: &Path) {
@@ -1703,7 +1543,9 @@ pub fn run() {
 
             let db = Arc::new(AkashaDb::open(&app_data_dir)?);
             let cache = CacheManager::new(&app_data_dir);
-            seed_demo_library_on_first_run(&db, &cache, get_demo_library_path(app.handle()).as_deref());
+            if !db.get_settings().onboarding_completed {
+                db.update_settings(json!({ "onboardingCompleted": true }));
+            }
 
             let theme = db.get_settings().theme;
             if let Some(window) = app.get_webview_window("main") {
@@ -1767,6 +1609,8 @@ pub fn run() {
             series_set_cover_from_data_url,
             series_reset_cover,
             series_mark_read,
+            series_clear_read_history,
+            series_delete_local,
             series_cover_exists,
             chapters_by_series,
             chapters_split_pdf,

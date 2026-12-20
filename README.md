@@ -4,47 +4,41 @@
 
 # Akasha
 
-**A Windows 10/11 manga & comic library and reader — the original v1 interface on a native Rust core.**
+**A Windows 10/11 manga & comic library and reader — native Rust (Tauri v2) core with local + multi-source online reading.**
 
-Version 5.3 · formerly known as Tankō
+Version 6.1 · formerly known as Tankō
 
 </div>
 
 ---
 
-## What this branch is
+## Architecture
 
-Version 1 (then called Tankō) was an Electron app: a React interface on top of a Node.js backend. This branch keeps that
-interface as it was and replaces everything underneath it with Rust:
-
-| | v1.0 (Electron) | v5.3 (this branch) |
+| | v1.0 (Electron) | v6.1 (Tauri v2 + Rust) |
 |---|---|---|
-| Interface | React + Fluent styling | the same React code |
-| Backend | Node.js / TypeScript | Rust |
-| Window & webview | bundled Chromium | Tauri v2 + the system WebView2 |
+| Interface | React + Fluent styling | React 19 + TypeScript + Vite |
+| Backend | Node.js / TypeScript | Native Rust (`akasha_lib`) |
+| Window & webview | Bundled Chromium | Tauri v2 + Windows WebView2 |
 | Database | sql.js (SQLite in WASM) | `rusqlite` (bundled SQLite, WAL) |
-| Archives | node-stream-zip, unrar WASM, 7za.exe | `zip`, `unrar`, `sevenz-rust` |
+| Archives | node-stream-zip, unrar WASM, 7za.exe | `zip`, `unrar`, `sevenz-rust`, `pdfjs-dist` |
 
-The Rust backend is a behaviour-for-behaviour port of the v1 `electron/*.ts` sources (scanner, chapter
-detection, NSFW rules, metadata lookup, AniList / MangaDex, database schema). A database left by an
-earlier Tankō install (`tanko.sqlite`) is copied over on first launch.
+A database left by an earlier Tankō install (`tanko.sqlite`) is automatically migrated on first launch.
 
 ## Features
 
-- **Local library:** image folders, **CBZ/ZIP**, **CBR/RAR**, **CB7/7Z** and **PDF**; `ComicInfo.xml` import,
-  natural sorting, automatic chapter detection inside volume archives, live folder watching,
-  drag-and-drop import.
-- **Reader:** single page, double-page spread and vertical webtoon modes; RTL / LTR; fit modes, zoom
-  and pan; brightness, contrast, warm tint and grayscale; bookmarks with thumbnails; fullscreen.
-- **Auto-Slide / Auto-Scroll:** press `P` (or the Auto button) in either reader to advance pages or
-  scroll the webtoon strip on a timer of 1–60 seconds, continuing into the next chapter. Pages turn
-  with a sliding animation.
-- **Library tools:** continue reading, favourites, collections, metadata editor, custom covers,
-  online metadata lookup, NSFW detection with a hide / show switch.
-- **NSFW panic key:** one configurable hotkey (default `` ` ``) hides all 18+ content at once and
-  switches to your most recently read SFW title; pressing it again brings NSFW reading back.
-- **Online mode:** AniList discovery and MangaDex reading with separate favourites, bookmarks and
-  history; chapters can be saved as `.cbz` into `Downloads\Akasha Downloads`.
+- **Local library:** Image folders, **CBZ/ZIP**, **CBR/RAR**, **CB7/7Z**, and **PDF**; `ComicInfo.xml` import, natural sorting, automatic chapter detection inside volume archives, live folder watching, drag-and-drop import, right-click actions to remove from Recently Read or delete from Local Library.
+- **Reader:** Single page, double-page spread, and vertical webtoon modes; RTL / LTR; fit modes, zoom and pan; brightness, contrast, warm tint, and grayscale; bookmarks with thumbnails; fullscreen.
+- **Auto-Slide / Auto-Scroll:** Press `P` (or the Auto button) in either reader to advance pages or scroll the webtoon strip on a 1–60 second timer, continuing into the next chapter.
+- **Library tools:** Continue reading, favourites, collections, metadata editor, custom covers, online metadata lookup, and offline NSFW detection.
+- **Context-Aware NSFW Panic Key:** Configurable hotkey (default `` ` ``):
+  - Reading NSFW → hides 18+ content immediately and jumps to your most recently read SFW title (with an optional **Panic Key Switch-Back Mode** in Settings to jump straight back to your exact NSFW page when re-enabled).
+  - Browsing or reading SFW → toggles NSFW visibility cleanly without interrupting what you're doing.
+- **Multi-Source Online Mode:**
+  - **Discovery & Catalogs:** **AniList**, **MangaDex**, **ComicK**, **WeebCentral**, **nhentai** (including direct gallery code lookup like `706958`), and **MangaPill** fallback.
+  - **Smart Chapter Switcher & Auto-Download:** Automatically selects the source with the most English chapters across MangaDex, WeebCentral, and MangaPill, lets you switch chapter providers in one click, and auto-selects the best working provider when saving `.cbz` chapters to `Downloads\Akasha Downloads`.
+  - **Detail Discovery:** **Prequel & Sequel**, **Read Similar to This**, and **From the Same Creator** sections underneath the chapter list.
+
+See [USER_GUIDE.md](USER_GUIDE.md) for a complete walkthrough of all features and shortcuts.
 
 ## Build
 
@@ -66,9 +60,11 @@ rustup target add x86_64-pc-windows-gnu
 
 The installer is written to `src-tauri/target/<target>/release/bundle/nsis/`.
 
-Backend tests (they scan the bundled `demo-library`):
+Backend & frontend checks:
 
 ```bash
+npm run typecheck
+npm run build:renderer
 cd src-tauri && cargo test
 ```
 

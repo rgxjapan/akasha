@@ -5,7 +5,7 @@ use crate::cache::CacheManager;
 use crate::db::AkashaDb;
 use crate::models::*;
 use crate::scanner::scan_library;
-use crate::{build_reader_payload, read_chapter_page_at, seed_demo_library_on_first_run};
+use crate::{build_reader_payload, read_chapter_page_at};
 use serde_json::json;
 use std::fs;
 use std::io::Write;
@@ -38,23 +38,39 @@ impl Drop for TempDir {
     }
 }
 
-fn demo_source() -> PathBuf {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let demo = manifest.parent().unwrap().join("demo-library");
-    assert!(demo.is_dir(), "demo-library must exist next to src-tauri");
-    demo
-}
-
-fn copy_dir(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for entry in fs::read_dir(from).unwrap().flatten() {
-        let target = to.join(entry.file_name());
-        if entry.path().is_dir() {
-            copy_dir(&entry.path(), &target);
-        } else {
-            fs::copy(entry.path(), target).unwrap();
-        }
+fn build_synthetic_library(root: &Path) {
+    // 1x1 valid PNG
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+        0x89, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0,
+        0x1F, 0x00, 0x05, 0x00, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+        0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    // Kurogane Horizon: 2 folder chapters (5 pages each) + cover.jpg
+    let kh = root.join("Kurogane Horizon");
+    let kh1 = kh.join("Chapter 01 - Iron Clouds");
+    let kh2 = kh.join("Chapter 02 - Glass Archipelago");
+    fs::create_dir_all(&kh1).unwrap();
+    fs::create_dir_all(&kh2).unwrap();
+    fs::write(kh.join("cover.jpg"), PNG).unwrap();
+    for p in ["001.png", "002.png", "003.png", "004.png", "005.png"] {
+        fs::write(kh1.join(p), PNG).unwrap();
+        fs::write(kh2.join(p), PNG).unwrap();
     }
+    // Paper Lantern Alley: 2 CBZ chapters
+    let pla = root.join("Paper Lantern Alley");
+    fs::create_dir_all(&pla).unwrap();
+    write_zip(&pla.join("Chapter 01.cbz"), &["001.png", "002.png", "003.png", "004.png", "005.png"]);
+    write_zip(&pla.join("Chapter 02.cbz"), &["001.png", "002.png"]);
+    // Driftwood Signal: single CBZ chapter
+    let ds = root.join("Driftwood Signal");
+    fs::create_dir_all(&ds).unwrap();
+    write_zip(&ds.join("Chapter 01.cbz"), &["001.png", "002.png"]);
+    // Solstice Meridian: PDF
+    let sm = root.join("Solstice Meridian");
+    fs::create_dir_all(&sm).unwrap();
+    fs::write(sm.join("Volume 01.pdf"), b"%PDF-1.4\n%%EOF").unwrap();
 }
 
 fn quiet(_p: ScanProgress) {}
@@ -67,15 +83,15 @@ struct Fixture {
     lib: LibraryFolder,
 }
 
-/// A private copy of the demo library, added and scanned once.
+/// A private synthetic library, added and scanned once.
 fn demo_fixture(tag: &str) -> Fixture {
     let tmp = TempDir::new(tag);
     let library_dir = tmp.path().join("library");
-    copy_dir(&demo_source(), &library_dir);
+    build_synthetic_library(&library_dir);
     let data_dir = tmp.path().join("data");
     let db = AkashaDb::open(&data_dir).unwrap();
     let cache = CacheManager::new(&data_dir);
-    let lib = db.add_library(&library_dir.to_string_lossy(), Some("Demo"), true).unwrap();
+    let lib = db.add_library(&library_dir.to_string_lossy(), Some("TestLib"), false).unwrap();
     scan_library(&db, &cache, &lib, false, true, &quiet).unwrap();
     Fixture { _tmp: tmp, db, cache, library_dir, lib }
 }
@@ -131,7 +147,7 @@ fn demo_library_scans_like_v1() {
     let drift = series_named(&fx.db, "Driftwood Signal");
     let drift_chapters = fx.db.get_chapters_by_series(drift.id);
     assert_eq!(drift_chapters.len(), 1);
-    assert_eq!(drift_chapters[0].format, "cb7");
+    assert_eq!(drift_chapters[0].format, "cbz");
     assert!(drift_chapters[0].page_count > 0);
 
     // PDFs are counted by the renderer (pdf.js), so the scanner leaves the count at 0.
@@ -306,7 +322,7 @@ fn missing_library_folder_reports_an_error() {
 fn single_library_scan_reports_start_and_done() {
     let tmp = TempDir::new("phases");
     let library = tmp.path().join("library");
-    copy_dir(&demo_source(), &library);
+    build_synthetic_library(&library);
     let data = tmp.path().join("data");
     let db = AkashaDb::open(&data).unwrap();
     let cache = CacheManager::new(&data);
@@ -438,38 +454,6 @@ fn bookmarks_collections_and_cascades() {
     assert!(fx.db.get_all_series().is_empty());
     assert!(fx.db.get_bookmarks(None).is_empty());
     assert!(fx.db.get_chapter_by_id(ch.id).is_none());
-}
-
-#[test]
-fn first_run_seeds_the_demo_showcase_once() {
-    let tmp = TempDir::new("seed");
-    let library = tmp.path().join("library");
-    copy_dir(&demo_source(), &library);
-    let data = tmp.path().join("data");
-    let db = AkashaDb::open(&data).unwrap();
-    let cache = CacheManager::new(&data);
-
-    seed_demo_library_on_first_run(&db, &cache, Some(&library.to_string_lossy()));
-    assert!(db.get_settings().onboarding_completed);
-    let libs = db.get_libraries();
-    assert_eq!((libs.len(), libs[0].name.as_str(), libs[0].is_demo), (1, "Demo Showcase", true));
-
-    let kurogane = series_named(&db, "Kurogane Horizon");
-    assert_eq!((kurogane.author.as_str(), kurogane.year, kurogane.rating), ("Haruto Takahashi", Some(2025), Some(4.9)));
-    assert!(kurogane.is_favorite);
-    assert_eq!((kurogane.resume_page, kurogane.read_pages), (2, 3), "Continue Reading is pre-populated");
-    assert_eq!(series_named(&db, "Driftwood Signal").reading_mode.as_deref(), Some("webtoon"));
-
-    let collections = db.get_collections();
-    assert_eq!(
-        collections.iter().map(|c| (c.name.as_str(), c.series_count)).collect::<Vec<_>>(),
-        [("All-Time Favorites", 2), ("Late Night Reads", 2)]
-    );
-
-    // Never again: removing the demo and restarting must not bring it back.
-    db.remove_library(libs[0].id);
-    seed_demo_library_on_first_run(&db, &cache, Some(&library.to_string_lossy()));
-    assert!(db.get_libraries().is_empty());
 }
 
 #[test]

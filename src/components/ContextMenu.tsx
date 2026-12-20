@@ -10,6 +10,8 @@ import {
   Play,
   RotateCcw,
   ShieldAlert,
+  Trash2,
+  XCircle,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { isSeriesCompleted } from '@/lib/api';
@@ -143,6 +145,20 @@ export function ContextMenu() {
         {completed ? <RotateCcw size={14} /> : <CheckCircle2 size={14} />}
         <span>{completed ? 'Mark as unread' : 'Mark as completed'}</span>
       </button>
+      {s.lastReadAt != null && (
+        <button
+          className="context-menu-item"
+          onClick={async () => {
+            closeContextMenu();
+            await window.akasha.clearSeriesReadHistory(s.id);
+            await refreshAll();
+            toast('Removed from Recently Read', 'success');
+          }}
+        >
+          <XCircle size={14} />
+          <span>Remove from Recently Read</span>
+        </button>
+      )}
       <button
         className="context-menu-item"
         onClick={() => {
@@ -152,6 +168,31 @@ export function ContextMenu() {
       >
         <FolderOpen size={14} />
         <span>Show in Explorer</span>
+      </button>
+      <div className="context-menu-separator" />
+      <button
+        className="context-menu-item"
+        style={{ color: '#ef4444' }}
+        onClick={async () => {
+          closeContextMenu();
+          if (
+            !window.confirm(
+              `Delete "${s.title}" from your local library and remove its files from disk? This cannot be undone.`
+            )
+          ) {
+            return;
+          }
+          try {
+            await window.akasha.deleteLocalSeries(s.id);
+            await refreshAll();
+            toast(`Deleted "${s.title}" from local library`, 'success');
+          } catch (err) {
+            toast(err instanceof Error ? err.message : 'Failed to delete series', 'error');
+          }
+        }}
+      >
+        <Trash2 size={14} />
+        <span>Delete from Local Library</span>
       </button>
     </div>
   );

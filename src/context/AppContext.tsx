@@ -191,6 +191,17 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   } | null>(null);
   const [onlineHomeLoading, setOnlineHomeLoading] = useState(false);
   const onlineHomeCacheMetaRef = useRef<{ key: string; fetchedAt: number } | null>(null);
+  const savedNsfwSessionRef = useRef<
+    | { kind: 'local'; seriesId: number; chapterId: number; page: number; title: string }
+    | {
+        kind: 'online';
+        manga: OnlineMangaItem;
+        chapter: OnlineChapter;
+        chapters: OnlineChapter[];
+        pageIndex: number;
+      }
+    | null
+  >(null);
   const [stats, setStats] = useState<LibraryStats | null>(null);
   const [scanProgress, setScanProgress] = useState<ScanProgress | null>(null);
 
@@ -1133,6 +1144,29 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       if (isReadingNsfw) {
         // Case A: Reading an NSFW manga -> hide NSFW immediately and jump to last SFW read.
+        if (settings?.panicRestoreNsfwReader) {
+          if (isReadingLocal && activeLocalSeries && activeReaderChapter) {
+            savedNsfwSessionRef.current = {
+              kind: 'local',
+              seriesId: activeLocalSeries.id,
+              chapterId: activeReaderChapter.chapterId,
+              page: activeLocalSeries.resumePage ?? activeReaderChapter.initialPage ?? 0,
+              title: activeLocalSeries.title,
+            };
+          } else if (isReadingOnline && activeOnlineReader) {
+            const hist = onlineHistoryRaw.find((h) => h.itemKey === activeOnlineReader.manga.key);
+            savedNsfwSessionRef.current = {
+              kind: 'online',
+              manga: activeOnlineReader.manga,
+              chapter: activeOnlineReader.chapter,
+              chapters: activeOnlineReader.chapters,
+              pageIndex: hist?.pageIndex ?? activeOnlineReader.initialPage ?? 0,
+            };
+          }
+        } else {
+          savedNsfwSessionRef.current = null;
+        }
+
         let openedTitle: string | null = null;
         if (isReadingLocal && activeLocalSeries?.isNsfw) {
           setActiveReaderChapter(null);
@@ -1191,6 +1225,33 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       // Case B (browsing) & Case C (reading normal/SFW): toggle NSFW without switching or disturbing the reader.
       const next = !currentlyVisible;
+      if (next && settings?.panicRestoreNsfwReader && savedNsfwSessionRef.current) {
+        const saved = savedNsfwSessionRef.current;
+        savedNsfwSessionRef.current = null;
+        void updateSettings({ showNsfw: true, showOnlineNsfw: true });
+        if (saved.kind === 'local') {
+          setAppMode('local');
+          setSelectedOnlineItem(null);
+          setSelectedSeriesId(saved.seriesId);
+          setActiveOnlineReader(null);
+          setActiveReaderChapter({ chapterId: saved.chapterId, initialPage: saved.page });
+          toast(`Panic: NSFW restored · ${saved.title}`, 'info');
+        } else {
+          setAppMode('online');
+          setSelectedSeriesId(null);
+          setSelectedOnlineItem(saved.manga);
+          setActiveReaderChapter(null);
+          setActiveOnlineReader({
+            manga: saved.manga,
+            chapter: saved.chapter,
+            chapters: saved.chapters,
+            initialPage: saved.pageIndex,
+          });
+          toast(`Panic: NSFW restored · ${saved.manga.title}`, 'info');
+        }
+        return;
+      }
+
       if (!next && !isReadingLocal && !isReadingOnline) {
         if (selectedSeriesId != null) {
           const sel = series.find((s) => s.id === selectedSeriesId);
@@ -1211,6 +1272,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('keydown', onPanicKeyDown, true);
   }, [
     settings?.panicHotkey,
+    settings?.panicRestoreNsfwReader,
     settings?.showNsfw,
     settings?.showOnlineNsfw,
     activeReaderChapter,

@@ -155,6 +155,9 @@ pub struct AppSettings {
     pub show_online_nsfw: bool,
     /// KeyboardEvent.code of the NSFW panic key ("none" disables it).
     pub panic_hotkey: String,
+    /// When true, pressing the panic key again after switching away from an NSFW reader jumps back to it.
+    #[serde(default)]
+    pub panic_restore_nsfw_reader: bool,
     /// Reader auto-slide / auto-scroll delay in seconds (1-60).
     pub auto_slide_interval_sec: i64,
     pub online_language: String,
@@ -194,6 +197,7 @@ impl Default for AppSettings {
             show_nsfw: true,
             show_online_nsfw: false,
             panic_hotkey: "Backquote".to_string(),
+            panic_restore_nsfw_reader: false,
             auto_slide_interval_sec: 5,
             online_language: "prefer_en".to_string(),
             app_mode: "local".to_string(),
