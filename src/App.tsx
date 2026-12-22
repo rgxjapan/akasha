@@ -8,6 +8,7 @@ import { MetadataModal } from '@/components/MetadataModal';
 import { CollectionModal } from '@/components/CollectionModal';
 import { ShortcutsModal } from '@/components/ShortcutsModal';
 import { ToastContainer } from '@/components/ToastContainer';
+import { checkForAppUpdate, UpdateModal, type AppUpdate } from '@/components/UpdateModal';
 import { HomeView } from '@/views/HomeView';
 import { LibraryView } from '@/views/LibraryView';
 import { CollectionsView } from '@/views/CollectionsView';
@@ -26,6 +27,7 @@ import { OnlineReaderView } from '@/views/OnlineReaderView';
 export default function App() {
   const {
     ready,
+    systemInfo,
     appMode,
     route,
     onlineRoute,
@@ -40,6 +42,17 @@ export default function App() {
   } = useApp();
 
   const [draggingFiles, setDraggingFiles] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdate | null>(null);
+
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => {
+      checkForAppUpdate().then((u) => {
+        if (u) setAvailableUpdate(u);
+      });
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [ready]);
 
   // Global keyboard shortcuts (outside reader)
   useEffect(() => {
@@ -198,6 +211,14 @@ export default function App() {
       <CollectionModal />
       <ShortcutsModal />
       <ToastContainer />
+      {availableUpdate && (
+        <UpdateModal
+          update={availableUpdate}
+          currentVersion={systemInfo?.appVersion}
+          onClose={() => setAvailableUpdate(null)}
+          onError={(msg) => toast(msg, 'error')}
+        />
+      )}
     </div>
   );
 }

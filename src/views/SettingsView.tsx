@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { formatBytes, formatRelativeTime } from '@/lib/api';
+import { checkForAppUpdate, UpdateModal, type AppUpdate } from '@/components/UpdateModal';
 import type {
   FitMode,
   OnlineFollowImportResult,
@@ -55,6 +56,8 @@ export function SettingsView() {
   const [externalUrl, setExternalUrl] = useState('');
   const [externalName, setExternalName] = useState('');
   const [addingExternal, setAddingExternal] = useState(false);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<AppUpdate | null>(null);
 
   if (!settings) return null;
 
@@ -768,16 +771,50 @@ export function SettingsView() {
               </div>
             </div>
           </div>
-          <button
-            className="btn btn-secondary btn-sm"
-            style={{ flexShrink: 0 }}
-            onClick={() => window.akasha.openExternal('https://github.com/rgxjapan')}
-            title="Open GitHub profile (github.com/rgxjapan)"
-          >
-            <ExternalLink size={14} /> GitHub (@rgxjapan)
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-primary btn-sm"
+              disabled={checkingUpdate}
+              onClick={async () => {
+                setCheckingUpdate(true);
+                try {
+                  const u = await checkForAppUpdate();
+                  if (u) {
+                    setAvailableUpdate(u);
+                  } else {
+                    toast(
+                      `You're on the latest version (v${systemInfo?.appVersion ?? '6.3.0'})`,
+                      'success'
+                    );
+                  }
+                } finally {
+                  setCheckingUpdate(false);
+                }
+              }}
+              title="Check GitHub Releases for a newer version of Akasha"
+            >
+              {checkingUpdate ? <Loader2 size={14} className="spin" /> : <RefreshCw size={14} />}
+              {checkingUpdate ? 'Checking...' : 'Check for Updates'}
+            </button>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => window.akasha.openExternal('https://github.com/rgxjapan')}
+              title="Open GitHub profile (github.com/rgxjapan)"
+            >
+              <ExternalLink size={14} /> GitHub (@rgxjapan)
+            </button>
+          </div>
         </div>
       </div>
+
+      {availableUpdate && (
+        <UpdateModal
+          update={availableUpdate}
+          currentVersion={systemInfo?.appVersion}
+          onClose={() => setAvailableUpdate(null)}
+          onError={(msg) => toast(msg, 'error')}
+        />
+      )}
 
       {externalModalOpen && (
         <div

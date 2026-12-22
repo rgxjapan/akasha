@@ -1,4 +1,4 @@
-# Akasha User Guide (v6.2)
+# Akasha User Guide (v6.3)
 
 Welcome to **Akasha**, a native Windows 10/11 manga & comic library and reader powered by Rust and Tauri v2.
 
@@ -6,7 +6,8 @@ Welcome to **Akasha**, a native Windows 10/11 manga & comic library and reader p
 
 ## 1. Installation & First Launch
 
-- Download and run `Akasha_6.2.0_x64-setup.exe` from the [GitHub Releases](https://github.com/rgxjapan/akasha/releases) page.
+- Download and run `Akasha_6.3.0_x64-setup.exe` from the [GitHub Releases](https://github.com/rgxjapan/akasha/releases) page.
+- Future updates can be installed directly inside Akasha via the startup update popup or **Settings → About Akasha → Check for Updates**.
 - Akasha starts with a clean library. Add your manga folders via **Add Library** (or the `+` folder icon in the title bar), or drag and drop folders/archives directly into the window.
 
 ### Supported Local Formats

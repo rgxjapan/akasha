@@ -6,7 +6,7 @@
 
 **A Windows 10/11 manga & comic library and reader — native Rust (Tauri v2) core with local + multi-source online reading.**
 
-Version 6.2 · formerly known as Tankō
+Version 6.3 · formerly known as Tankō
 
 </div>
 
@@ -14,7 +14,7 @@ Version 6.2 · formerly known as Tankō
 
 ## Architecture
 
-| | v1.0 (Electron) | v6.2 (Tauri v2 + Rust) |
+| | v1.0 (Electron) | v6.3 (Tauri v2 + Rust) |
 |---|---|---|
 | Interface | React + Fluent styling | React 19 + TypeScript + Vite |
 | Backend | Node.js / TypeScript | Native Rust (`akasha_lib`) |
@@ -31,6 +31,7 @@ A database left by an earlier Tankō install (`tanko.sqlite`) is automatically m
 - **Reader:** Single page, double-page spread, and vertical webtoon modes; RTL / LTR; fit modes, zoom and pan; brightness, contrast, warm tint, and grayscale; bookmarks with thumbnails; fullscreen.
 - **Auto-Slide / Auto-Scroll:** Press `P` (or the Auto button) in either reader to advance pages or scroll the webtoon strip on a 1–60 second timer, continuing into the next chapter.
 - **Library tools:** Continue reading, favourites, collections, metadata editor, custom covers, online metadata lookup, and offline NSFW detection.
+- **In-App Auto-Updater:** Automatically checks GitHub Releases on startup (and via **Settings → About Akasha → Check for Updates**) and installs signed updates with a single click.
 - **Context-Aware NSFW Panic Key:** Configurable hotkey (default `` ` ``):
   - Reading NSFW → hides 18+ content immediately and jumps to your most recently read SFW title (with an optional **Panic Key Switch-Back Mode** in Settings to jump straight back to your exact NSFW page when re-enabled).
   - Browsing or reading SFW → toggles NSFW visibility cleanly without interrupting what you're doing.
