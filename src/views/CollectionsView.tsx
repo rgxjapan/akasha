@@ -135,21 +135,18 @@ export function CollectionsView() {
               key={c.id}
               onClick={() => openCollection(c.id)}
               style={{
-                borderRadius: 12,
+                borderRadius: 0,
                 background: 'var(--bg-card)',
-                border: '1px solid var(--border-card)',
+                border: '2px solid var(--border-card)',
                 overflow: 'hidden',
                 cursor: 'pointer',
-                transition: 'transform 180ms var(--ease-fluent), box-shadow 180ms var(--ease-fluent)',
-                boxShadow: 'var(--shadow-card)',
+                transition: 'border-color 120ms ease, background 120ms ease',
               }}
               onMouseEnter={(e) => {
-                e.currentTarget.style.transform = 'translateY(-3px)';
-                e.currentTarget.style.boxShadow = 'var(--shadow-card-hover)';
+                e.currentTarget.style.borderColor = 'var(--accent)';
               }}
               onMouseLeave={(e) => {
-                e.currentTarget.style.transform = '';
-                e.currentTarget.style.boxShadow = 'var(--shadow-card)';
+                e.currentTarget.style.borderColor = 'var(--border-card)';
               }}
             >
               {/* Mosaic cover preview */}
@@ -190,9 +187,9 @@ export function CollectionsView() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span
                     style={{
-                      width: 9,
-                      height: 9,
-                      borderRadius: '50%',
+                      width: 10,
+                      height: 10,
+                      borderRadius: 0,
                       background: c.accentColor,
                       flexShrink: 0,
                     }}

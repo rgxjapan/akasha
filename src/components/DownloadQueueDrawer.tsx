@@ -31,8 +31,8 @@ export function DownloadQueueDrawer() {
         maxWidth: 'calc(100vw - 32px)',
         background: 'var(--bg-elevated)',
         border: '1px solid var(--border)',
-        borderRadius: 12,
-        boxShadow: '0 14px 36px rgba(0, 0, 0, 0.38)',
+        borderRadius: 0,
+        boxShadow: '0 14px 36px rgba(0, 0, 0, 0.45)',
         overflow: 'hidden',
       }}
     >
@@ -129,7 +129,7 @@ export function DownloadQueueDrawer() {
                   key={t.id}
                   style={{
                     padding: '8px 10px',
-                    borderRadius: 8,
+                    borderRadius: 0,
                     background: 'rgba(255,255,255,0.03)',
                     border: '1px solid var(--border)',
                     display: 'flex',
@@ -176,7 +176,7 @@ export function DownloadQueueDrawer() {
                     <div
                       style={{
                         height: 3,
-                        borderRadius: 2,
+                        borderRadius: 0,
                         background: 'rgba(255,255,255,0.08)',
                         overflow: 'hidden',
                       }}

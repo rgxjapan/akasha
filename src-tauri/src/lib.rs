@@ -150,13 +150,8 @@ fn apply_theme_source(window: &WebviewWindow, theme: &str) {
     let _ = window.set_theme(forced);
 }
 
-fn apply_window_material(window: &WebviewWindow, is_dark: bool) {
-    #[cfg(target_os = "windows")]
-    {
-        let _ = window_vibrancy::apply_mica(window, Some(is_dark));
-    }
-    #[cfg(not(target_os = "windows"))]
-    let _ = (window, is_dark);
+fn apply_window_material(_window: &WebviewWindow, _is_dark: bool) {
+    // Windows 10 branch uses opaque solid Fluent surfaces (no Mica) to prevent transparency issues.
 }
 
 // ---------- Folder watching ----------

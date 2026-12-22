@@ -79,7 +79,7 @@ export function ShortcutsModal() {
                       alignItems: 'center',
                       justifyContent: 'space-between',
                       padding: '6px 10px',
-                      borderRadius: 6,
+                      borderRadius: 0,
                       background: 'var(--bg-subtle)',
                       fontSize: 13,
                     }}
@@ -90,7 +90,7 @@ export function ShortcutsModal() {
                         fontFamily: 'var(--font-mono)',
                         fontSize: 11.5,
                         padding: '2px 8px',
-                        borderRadius: 5,
+                        borderRadius: 0,
                         background: 'var(--bg-surface)',
                         border: '1px solid var(--border-strong)',
                         color: 'var(--text-primary)',

@@ -98,7 +98,7 @@ export function UpdateModal({
                 maxHeight: 160,
                 overflowY: 'auto',
                 padding: '10px 12px',
-                borderRadius: 8,
+                borderRadius: 0,
                 background: 'var(--bg-elevated)',
                 border: '1px solid var(--border-subtle)',
                 fontSize: 12.5,

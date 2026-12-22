@@ -42,24 +42,21 @@ export function BookmarksView() {
               <div
                 key={bm.id}
                 style={{
-                  borderRadius: 12,
+                  borderRadius: 0,
                   background: 'var(--bg-card)',
-                  border: '1px solid var(--border-card)',
+                  border: '2px solid var(--border-card)',
                   overflow: 'hidden',
                   cursor: 'pointer',
                   display: 'flex',
                   flexDirection: 'column',
-                  boxShadow: 'var(--shadow-card)',
-                  transition: 'transform 160ms var(--ease-fluent), box-shadow 160ms var(--ease-fluent)',
+                  transition: 'border-color 120ms ease',
                 }}
                 onClick={() => openReader(bm.chapterId, bm.pageIndex)}
                 onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'translateY(-3px)';
-                  e.currentTarget.style.boxShadow = 'var(--shadow-card-hover)';
+                  e.currentTarget.style.borderColor = 'var(--accent)';
                 }}
                 onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = '';
-                  e.currentTarget.style.boxShadow = 'var(--shadow-card)';
+                  e.currentTarget.style.borderColor = 'var(--border-card)';
                 }}
               >
                 <div

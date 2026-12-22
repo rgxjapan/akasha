@@ -186,42 +186,34 @@ export function SettingsView() {
   const hasDemo = libraries.some((l) => l.isDemo);
 
   return (
-    <div className="view-container" style={{ maxWidth: 960 }}>
-      <div className="page-header" style={{ marginBottom: 16 }}>
-        <div>
-          <h1 className="page-title">Settings</h1>
-          <p className="page-subtitle">Personalize Akasha’s appearance, library folders, reader defaults, and cache</p>
-        </div>
-      </div>
+    <div className="view-container win10-settings-container" style={{ maxWidth: 1180 }}>
+      <div className="win10-settings-shell">
+        <aside className="win10-settings-nav" aria-label="Settings categories">
+          <div className="win10-settings-nav-header">
+            <h1 className="win10-settings-nav-title">Settings</h1>
+          </div>
+          <div className="win10-settings-nav-list">
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  className={`win10-settings-nav-item ${active ? 'active' : ''}`}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  <Icon size={16} />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </aside>
 
-      {/* Category Pill Tabs */}
-      <div
-        className="filter-pills"
-        style={{
-          display: 'flex',
-          gap: 6,
-          flexWrap: 'wrap',
-          marginBottom: 20,
-          paddingBottom: 12,
-          borderBottom: '1px solid var(--border)',
-        }}
-      >
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              className={`pill ${active ? 'active' : ''}`}
-              onClick={() => setActiveTab(tab.id)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '7px 13px' }}
-            >
-              <Icon size={14} />
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+        <div className="win10-settings-content">
+          <div className="win10-settings-page-title">
+            {TABS.find((t) => t.id === activeTab)?.label}
+          </div>
 
       {/* TAB 1: GENERAL & PRIVACY */}
       {activeTab === 'general' && (
@@ -1090,6 +1082,8 @@ export function SettingsView() {
           </div>
         </div>
       )}
+        </div>
+      </div>
 
       {availableUpdate && (
         <UpdateModal
