@@ -58,7 +58,7 @@
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZBRUVFQjNEMzE1RkJEMTIKUldRU3ZWOHhQZXZ1YW5LTEdKOFVUUXNQZG40RTZqaEFaZjFvcjU5MXh0N1VHTkhJcUpHSlZ5T2IK",
       "endpoints": [
-        "https://github.com/rgxjapan/akasha/releases/latest/download/latest.json"
+        "https://raw.githubusercontent.com/rgxjapan/akasha/win10/latest.json"
       ]
     }
   }
