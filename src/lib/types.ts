@@ -2,7 +2,7 @@ export type ThemeMode = 'system' | 'dark' | 'light';
 export type ReadingMode = 'single' | 'double' | 'webtoon';
 export type ReadingDirection = 'rtl' | 'ltr';
 export type FitMode = 'contain' | 'width' | 'height' | 'original';
-export type ChapterFormat = 'folder' | 'cbz' | 'cbr' | 'cb7' | 'pdf';
+export type ChapterFormat = 'folder' | 'cbz' | 'cbr' | 'cb7' | 'pdf' | 'gdrive';
 export type PublicationStatus = 'ongoing' | 'completed' | 'hiatus' | 'cancelled' | 'unknown';
 export type ReadStatus = 'unread' | 'reading' | 'completed';
 
@@ -286,6 +286,24 @@ export interface OnlineFavorite {
   addedAt: number;
 }
 
+export interface OnlineFollowImportResult {
+  cancelled: boolean;
+  totalRows: number;
+  importedCount: number;
+  duplicateCount: number;
+  unmatchedCount: number;
+  errorCount: number;
+  importedTitles: string[];
+  duplicateTitles: string[];
+  unmatchedTitles: string[];
+  errors: string[];
+}
+
+export interface OnlineFollowExportResult {
+  path: string;
+  count: number;
+}
+
 export interface OnlineBookmark {
   id: number;
   itemKey: string;
@@ -336,6 +354,7 @@ export interface AkashaApi {
   updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>;
   getLibraries: () => Promise<LibraryFolder[]>;
   addLibrary: (folderPath: string, name?: string) => Promise<LibraryFolder>;
+  addExternalLibrary: (urlOrId: string, name?: string) => Promise<LibraryFolder>;
   removeLibrary: (id: number) => Promise<void>;
   scanAllLibraries: (forceCovers?: boolean) => Promise<void>;
   scanLibrary: (id: number, forceCovers?: boolean) => Promise<void>;
@@ -472,6 +491,8 @@ export interface AkashaApi {
   openOnlineDownloadsFolder: () => Promise<void>;
   getOnlineFavorites: () => Promise<OnlineFavorite[]>;
   toggleOnlineFavorite: (item: OnlineMangaItem) => Promise<boolean>;
+  importOnlineFollowList: (filePath?: string) => Promise<OnlineFollowImportResult>;
+  exportOnlineFollowList: (format: 'csv' | 'xml') => Promise<OnlineFollowExportResult | null>;
   getOnlineBookmarks: () => Promise<OnlineBookmark[]>;
   addOnlineBookmark: (input: {
     manga: OnlineMangaItem;

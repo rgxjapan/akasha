@@ -1,4 +1,4 @@
-# Akasha User Guide (v6.1)
+# Akasha User Guide (v6.2)
 
 Welcome to **Akasha**, a native Windows 10/11 manga & comic library and reader powered by Rust and Tauri v2.
 
@@ -6,7 +6,7 @@ Welcome to **Akasha**, a native Windows 10/11 manga & comic library and reader p
 
 ## 1. Installation & First Launch
 
-- Download and run `Akasha_6.1.0_x64-setup.exe` from the [GitHub Releases](https://github.com/rgxjapan/akasha/releases) page.
+- Download and run `Akasha_6.2.0_x64-setup.exe` from the [GitHub Releases](https://github.com/rgxjapan/akasha/releases) page.
 - Akasha starts with a clean library. Add your manga folders via **Add Library** (or the `+` folder icon in the title bar), or drag and drop folders/archives directly into the window.
 
 ### Supported Local Formats
@@ -29,6 +29,11 @@ Right-click any series card to open its context menu:
 - **Remove from Recently Read**: Clears reading progress for that series so it disappears from *Continue Reading* without deleting any files.
 - **Delete from Local Library**: Permanently deletes the series from the database and removes its folder/archive from disk (with confirmation).
 
+### External Google Drive Libraries (Read-Only)
+- Go to **Settings → Library Folders → Add External Library**.
+- Paste a Google Drive folder link shared with **"Anyone with the link – Viewer"** (and an optional library name).
+- Akasha scans series, chapters, and pages into your local library, streams images on demand when reading, and caches them locally for fast subsequent reads. External libraries are strictly read-only.
+
 ---
 
 ## 3. Online Mode & Multi-Source Reading
@@ -44,10 +49,13 @@ In **Browse** (left sidebar), pick from:
 - **nhentai**: 18+ doujinshi catalog (requires **NSFW: On** in the top-right).
   - **Direct Code Lookup:** Type a 4–7 digit gallery code (e.g. `706958` or `#706958`) in the search bar while on the **nhentai** source to open that doujin directly.
 
-### Detail Page & Chapter Downloads
-- **Chapter Source Switcher:** When multiple providers have chapters for a title (MangaDex, WeebCentral, MangaPill), Akasha automatically selects the one with the most English chapters and lets you switch providers above the chapter list.
-- **Smart Auto-Download (`Save CBZ`):** Clicking **Save CBZ** automatically downloads from the best available provider (highest page count / working mirror) and saves the `.cbz` (with `ComicInfo.xml`) to `%USERPROFILE%\Downloads\Akasha Downloads`.
-- **Discovery Sections:** Scroll below the chapter list for **Prequel & Sequel**, **Read Similar to This**, and **From the Same Creator**.
+- **Detail Page & Chapter Downloads:**
+  - **Chapter Source Switcher:** When multiple providers have chapters for a title (MangaDex, WeebCentral, MangaPill), Akasha automatically selects the one with the most English chapters and lets you switch providers above the chapter list.
+  - **Smart Auto-Download (`Save CBZ`):** Clicking **Save CBZ** automatically downloads from the best available provider (highest page count / working mirror) and saves the `.cbz` (with `ComicInfo.xml`) to `%USERPROFILE%\Downloads\Akasha Downloads`.
+  - **Discovery Sections:** Scroll below the chapter list for **Prequel & Sequel**, **Read Similar to This**, and **From the Same Creator**.
+- **Follow List Import / Export (Settings → Online Mode):**
+  - **Import:** Select a `.csv` (MangaFire, MangaDex, etc.) or MyAnimeList `.xml` file to match titles against Akasha's online sources while preserving existing favorites and skipping duplicates.
+  - **Export:** Export your current online favorites to **CSV** or **MAL XML**.
 
 ---
 

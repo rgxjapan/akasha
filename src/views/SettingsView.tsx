@@ -1,15 +1,26 @@
+import { useState } from 'react';
 import {
+  Download,
   ExternalLink,
   FolderOpen,
   FolderPlus,
   HardDrive,
+  Loader2,
   RefreshCw,
   Sparkles,
   Trash2,
+  Upload,
+  X,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { formatBytes, formatRelativeTime } from '@/lib/api';
-import type { FitMode, ReadingDirection, ReadingMode, ThemeMode } from '@/lib/types';
+import type {
+  FitMode,
+  OnlineFollowImportResult,
+  ReadingDirection,
+  ReadingMode,
+  ThemeMode,
+} from '@/lib/types';
 import appIcon from '../../resources/icon.png';
 
 const ACCENTS = ['#3B82F6', '#6366F1', '#8B5CF6', '#EC4899', '#F43F5E', '#F59E0B', '#10B981', '#0EA5E9'];
@@ -32,10 +43,77 @@ export function SettingsView() {
     runDeepNsfwScan,
     metadataFetchStatus,
     runBatchMetadataFetch,
+    onlineFavorites,
+    refreshOnlineFavorites,
     toast,
   } = useApp();
 
+  const [importingFollows, setImportingFollows] = useState(false);
+  const [exportingFollows, setExportingFollows] = useState<'csv' | 'xml' | null>(null);
+  const [importSummary, setImportSummary] = useState<OnlineFollowImportResult | null>(null);
+  const [externalModalOpen, setExternalModalOpen] = useState(false);
+  const [externalUrl, setExternalUrl] = useState('');
+  const [externalName, setExternalName] = useState('');
+  const [addingExternal, setAddingExternal] = useState(false);
+
   if (!settings) return null;
+
+  const handleImportFollowList = async () => {
+    if (importingFollows) return;
+    setImportingFollows(true);
+    try {
+      const res = await window.akasha.importOnlineFollowList();
+      if (res.cancelled) return;
+      await refreshOnlineFavorites();
+      setImportSummary(res);
+      if (res.importedCount > 0) {
+        toast(`Imported ${res.importedCount} series into Online Favorites`, 'success');
+      } else if (res.errorCount > 0 && res.totalRows === 0) {
+        toast(res.errors[0] || 'Could not parse follow list file', 'error');
+      } else {
+        toast('Import finished — see summary for details', 'info');
+      }
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Import failed', 'error');
+    } finally {
+      setImportingFollows(false);
+    }
+  };
+
+  const handleExportFollowList = async (format: 'csv' | 'xml') => {
+    if (exportingFollows || onlineFavorites.length === 0) return;
+    setExportingFollows(format);
+    try {
+      const res = await window.akasha.exportOnlineFollowList(format);
+      if (!res) return;
+      toast(`Exported ${res.count} series to ${format.toUpperCase()}`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Export failed', 'error');
+    } finally {
+      setExportingFollows(null);
+    }
+  };
+
+  const handleAddExternalLibrary = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (addingExternal || !externalUrl.trim()) return;
+    setAddingExternal(true);
+    try {
+      const lib = await window.akasha.addExternalLibrary(
+        externalUrl.trim(),
+        externalName.trim() || undefined
+      );
+      await refreshAll();
+      setExternalModalOpen(false);
+      setExternalUrl('');
+      setExternalName('');
+      toast(`Added external library "${lib.name}"`, 'success');
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Failed to add external library', 'error');
+    } finally {
+      setAddingExternal(false);
+    }
+  };
 
   const hasDemo = libraries.some((l) => l.isDemo);
 
@@ -291,13 +369,52 @@ export function SettingsView() {
             <FolderOpen size={14} /> Open Folder
           </button>
         </div>
+
+        <div className="settings-card">
+          <div>
+            <div className="settings-card-title">Online Follow List (Import / Export)</div>
+            <div className="settings-card-desc">
+              Import from CSV or MyAnimeList (MAL) XML, or export your {onlineFavorites.length} saved online{' '}
+              {onlineFavorites.length === 1 ? 'series' : 'series'}
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <button
+              className="btn btn-secondary btn-sm"
+              disabled={importingFollows}
+              onClick={handleImportFollowList}
+              title="Import follow list from CSV or MyAnimeList (MAL) XML"
+            >
+              {importingFollows ? <Loader2 size={14} className="spin" /> : <Upload size={14} />}
+              {importingFollows ? 'Importing...' : 'Import'}
+            </button>
+            <button
+              className="btn btn-subtle btn-sm"
+              disabled={exportingFollows !== null || onlineFavorites.length === 0}
+              onClick={() => handleExportFollowList('csv')}
+              title="Export follow list as CSV"
+            >
+              {exportingFollows === 'csv' ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+              Export CSV
+            </button>
+            <button
+              className="btn btn-subtle btn-sm"
+              disabled={exportingFollows !== null || onlineFavorites.length === 0}
+              onClick={() => handleExportFollowList('xml')}
+              title="Export follow list as MyAnimeList (MAL) XML"
+            >
+              {exportingFollows === 'xml' ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+              Export XML
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Library Folders */}
       <div className="settings-group">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
           <h2 className="settings-group-title" style={{ margin: 0 }}>Library Folders</h2>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button
               className="btn btn-secondary btn-sm"
               disabled={isScanning}
@@ -305,6 +422,14 @@ export function SettingsView() {
             >
               <RefreshCw size={13} className={isScanning ? 'spin' : ''} />
               Rescan All
+            </button>
+            <button
+              className="btn btn-secondary btn-sm"
+              onClick={() => setExternalModalOpen(true)}
+              title="Add a read-only shared Google Drive folder"
+            >
+              <ExternalLink size={14} />
+              Add External Library
             </button>
             <button className="btn btn-primary btn-sm" onClick={addLibraryFolder}>
               <FolderPlus size={14} />
@@ -315,15 +440,18 @@ export function SettingsView() {
 
         {libraries.length === 0 ? (
           <div className="settings-card">
-            <div className="settings-card-desc">No folders added yet. Click “Add Folder” to point Akasha at your local manga or comics directory.</div>
+            <div className="settings-card-desc">No folders added yet. Click “Add Folder” or “Add External Library” to connect your manga directory.</div>
           </div>
         ) : (
-          libraries.map((lib) => (
+          libraries.map((lib) => {
+            const isGdrive = lib.path.startsWith('gdrive://');
+            return (
             <div key={lib.id} className="settings-card">
               <div style={{ minWidth: 0, flex: 1 }}>
                 <div className="settings-card-title" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                   <span>{lib.name}</span>
                   {lib.isDemo && <span className="badge badge-accent">Demo</span>}
+                  {isGdrive && <span className="badge badge-accent">External · Google Drive</span>}
                 </div>
                 <div
                   className="settings-card-desc selectable"
@@ -333,28 +461,30 @@ export function SettingsView() {
                 </div>
               </div>
               <div style={{ display: 'flex', gap: 6 }}>
+                {!isGdrive && (
+                  <button
+                    className="icon-btn icon-btn-sm"
+                    title="Show in Explorer"
+                    onClick={() => window.akasha.revealInExplorer(lib.path)}
+                  >
+                    <FolderOpen size={15} />
+                  </button>
+                )}
                 <button
                   className="icon-btn icon-btn-sm"
-                  title="Show in Explorer"
-                  onClick={() => window.akasha.revealInExplorer(lib.path)}
-                >
-                  <FolderOpen size={15} />
-                </button>
-                <button
-                  className="icon-btn icon-btn-sm"
-                  title="Rescan folder"
+                  title={isGdrive ? 'Rescan Google Drive folder' : 'Rescan folder'}
                   onClick={async () => {
                     toast(`Scanning ${lib.name}...`, 'info');
                     await window.akasha.scanLibrary(lib.id, false);
                     await refreshAll();
-                    toast('Folder rescanned', 'success');
+                    toast('Library rescanned', 'success');
                   }}
                 >
                   <RefreshCw size={14} />
                 </button>
                 <button
                   className="icon-btn icon-btn-sm"
-                  title="Remove folder from Akasha (files stay on disk)"
+                  title={isGdrive ? 'Remove external library from Akasha' : 'Remove folder from Akasha (files stay on disk)'}
                   style={{ color: 'var(--danger)' }}
                   onClick={async () => {
                     await window.akasha.removeLibrary(lib.id);
@@ -366,7 +496,8 @@ export function SettingsView() {
                 </button>
               </div>
             </div>
-          ))
+            );
+          })
         )}
 
         <div className="settings-card">
@@ -647,6 +778,168 @@ export function SettingsView() {
           </button>
         </div>
       </div>
+
+      {externalModalOpen && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !addingExternal && setExternalModalOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add External Google Drive Library"
+        >
+          <form
+            className="modal-panel"
+            style={{ maxWidth: 480, width: '92vw' }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleAddExternalLibrary}
+          >
+            <div className="modal-header">
+              <h2 className="modal-title">Add External Library (Google Drive)</h2>
+              <button
+                type="button"
+                className="icon-btn icon-btn-sm"
+                onClick={() => !addingExternal && setExternalModalOpen(false)}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                Paste a Google Drive folder link shared with <strong>Anyone with the link – Viewer</strong>.
+                Akasha will scan series, chapters, and pages in read-only mode and cache images locally as you read.
+              </div>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>Google Drive Folder Link or ID</span>
+                <input
+                  className="input"
+                  type="text"
+                  placeholder="https://drive.google.com/drive/folders/..."
+                  value={externalUrl}
+                  onChange={(e) => setExternalUrl(e.target.value)}
+                  autoFocus
+                  required
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <span style={{ fontSize: 12, fontWeight: 600 }}>Library Name (Optional)</span>
+                <input
+                  className="input"
+                  type="text"
+                  placeholder="e.g. Friend's Manga Share"
+                  value={externalName}
+                  onChange={(e) => setExternalName(e.target.value)}
+                />
+              </label>
+            </div>
+            <div className="modal-footer">
+              <button
+                type="button"
+                className="btn btn-subtle"
+                disabled={addingExternal}
+                onClick={() => setExternalModalOpen(false)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={addingExternal || !externalUrl.trim()}
+              >
+                {addingExternal ? <Loader2 size={14} className="spin" /> : <ExternalLink size={14} />}
+                {addingExternal ? 'Scanning Drive...' : 'Add & Scan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {importSummary && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setImportSummary(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Follow List Import Summary"
+        >
+          <div
+            className="modal-panel"
+            style={{ maxWidth: 520, width: '92vw' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="modal-header">
+              <h2 className="modal-title">Follow List Import Summary</h2>
+              <button
+                className="icon-btn icon-btn-sm"
+                onClick={() => setImportSummary(null)}
+                aria-label="Close"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                <div className="settings-card" style={{ padding: '10px 12px', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                  <span style={{ fontSize: 18, fontWeight: 700, color: '#10B981' }}>{importSummary.importedCount}</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Imported</span>
+                </div>
+                <div className="settings-card" style={{ padding: '10px 12px', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                  <span style={{ fontSize: 18, fontWeight: 700, color: 'var(--accent)' }}>{importSummary.duplicateCount}</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Duplicates</span>
+                </div>
+                <div className="settings-card" style={{ padding: '10px 12px', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                  <span style={{ fontSize: 18, fontWeight: 700, color: '#F59E0B' }}>{importSummary.unmatchedCount}</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Unmatched</span>
+                </div>
+                <div className="settings-card" style={{ padding: '10px 12px', flexDirection: 'column', alignItems: 'flex-start', gap: 2 }}>
+                  <span style={{ fontSize: 18, fontWeight: 700, color: '#EF4444' }}>{importSummary.errorCount}</span>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>Errors</span>
+                </div>
+              </div>
+
+              {importSummary.importedTitles.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Imported</div>
+                  <div style={{ maxHeight: 90, overflowY: 'auto', fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    {importSummary.importedTitles.join(' · ')}
+                  </div>
+                </div>
+              )}
+              {importSummary.duplicateTitles.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Already in Follow List (Skipped)</div>
+                  <div style={{ maxHeight: 80, overflowY: 'auto', fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    {importSummary.duplicateTitles.join(' · ')}
+                  </div>
+                </div>
+              )}
+              {importSummary.unmatchedTitles.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4 }}>Unmatched Titles</div>
+                  <div style={{ maxHeight: 80, overflowY: 'auto', fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    {importSummary.unmatchedTitles.join(' · ')}
+                  </div>
+                </div>
+              )}
+              {importSummary.errors.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 4, color: '#EF4444' }}>Errors</div>
+                  <div style={{ maxHeight: 80, overflowY: 'auto', fontSize: 12, color: '#EF4444', lineHeight: 1.5 }}>
+                    {importSummary.errors.map((e, i) => (
+                      <div key={i}>{e}</div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+            <div className="modal-footer">
+              <button className="btn btn-primary" onClick={() => setImportSummary(null)}>
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,8 +1,9 @@
 //! Online discovery (AniList) and reading (MangaDex). A faithful port of v1 electron/online.ts.
 
 use crate::models::{
-    OnlineBrowseParams, OnlineBrowseResult, OnlineChapter, OnlineChapterSourceOption, OnlineMangaDetail,
-    OnlineMangaItem, OnlineMangaRelation, OnlineReaderPage, OnlineReaderPayload,
+    OnlineBrowseParams, OnlineBrowseResult, OnlineChapter, OnlineChapterSourceOption, OnlineFavorite,
+    OnlineFollowImportResult, OnlineMangaDetail, OnlineMangaItem, OnlineMangaRelation, OnlineReaderPage,
+    OnlineReaderPayload,
 };
 use crate::util::{
     akasha_url, anilist_rating, get_json, get_text, leading_float, object_strings, post_json, strip_html,
@@ -2183,6 +2184,440 @@ pub async fn download_online_chapter_to_cbz(
     Ok(DownloadedChapter { file_path, series_dir, page_count: total })
 }
 
+// ==================== FOLLOW LIST IMPORT / EXPORT (CSV & MAL XML) ====================
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedFollowEntry {
+    pub title: String,
+    pub alt_titles: Vec<String>,
+    pub anilist_id: Option<i64>,
+    pub mangadex_id: Option<String>,
+}
+
+fn normalize_follow_title(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .collect()
+}
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
+fn parse_csv_records(raw: &str) -> Vec<Vec<String>> {
+    let text = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
+    let mut records: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut in_quotes = false;
+    let mut chars = text.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(c);
+            }
+        } else {
+            match c {
+                '"' if field.is_empty() => in_quotes = true,
+                ',' => {
+                    row.push(field.trim().to_string());
+                    field.clear();
+                }
+                '\r' => {
+                    if chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    row.push(field.trim().to_string());
+                    field.clear();
+                    if row.iter().any(|cell| !cell.is_empty()) {
+                        records.push(std::mem::take(&mut row));
+                    } else {
+                        row.clear();
+                    }
+                }
+                '\n' => {
+                    row.push(field.trim().to_string());
+                    field.clear();
+                    if row.iter().any(|cell| !cell.is_empty()) {
+                        records.push(std::mem::take(&mut row));
+                    } else {
+                        row.clear();
+                    }
+                }
+                _ => field.push(c),
+            }
+        }
+    }
+    if !field.is_empty() || !row.is_empty() {
+        row.push(field.trim().to_string());
+        if row.iter().any(|cell| !cell.is_empty()) {
+            records.push(row);
+        }
+    }
+    records
+}
+
+fn extract_ids_from_url(url: &str) -> (Option<i64>, Option<String>) {
+    static RE_AL_URL: Lazy<Regex> = Lazy::new(|| Regex::new(r"anilist\.co/manga/(\d+)").unwrap());
+    static RE_MD_URL: Lazy<Regex> = Lazy::new(|| Regex::new(r"mangadex\.org/title/([0-9a-fA-F-]{36})").unwrap());
+    let al = RE_AL_URL.captures(url).and_then(|c| c[1].parse::<i64>().ok());
+    let md = RE_MD_URL.captures(url).map(|c| c[1].to_string());
+    (al, md)
+}
+
+pub fn parse_follow_list_csv(raw: &str) -> Result<(Vec<ImportedFollowEntry>, Vec<String>), String> {
+    let records = parse_csv_records(raw);
+    if records.is_empty() {
+        return Err("CSV file is empty".to_string());
+    }
+
+    let first_lower: Vec<String> = records[0].iter().map(|h| h.to_lowercase().replace(' ', "_")).collect();
+    let find_col = |names: &[&str]| -> Option<usize> {
+        first_lower.iter().position(|h| names.iter().any(|n| h == n))
+    };
+
+    let title_col = find_col(&["title", "name", "manga_title", "series_title", "series", "manga"]);
+    let has_header = title_col.is_some()
+        || find_col(&["id", "url", "status", "source", "author", "mangadex_id", "anilist_id"]).is_some();
+
+    let title_idx = title_col.unwrap_or(0);
+    let alt_idx = find_col(&["alt_titles", "alt_title", "synonyms", "alternative_titles"]);
+    let al_idx = find_col(&["anilist_id", "anilist"]);
+    let md_idx = find_col(&["mangadex_id", "mangadex"]);
+    let url_idx = find_col(&["url", "link"]);
+
+    let data_rows = if has_header { &records[1..] } else { &records[..] };
+    let mut entries = Vec::new();
+    let mut errors = Vec::new();
+
+    for (idx, row) in data_rows.iter().enumerate() {
+        let title = row.get(title_idx).map(|s| s.trim()).unwrap_or("");
+        if title.is_empty() {
+            errors.push(format!("Row {} is missing a manga title", idx + if has_header { 2 } else { 1 }));
+            continue;
+        }
+        let alt_titles = alt_idx
+            .and_then(|i| row.get(i))
+            .map(|s| {
+                s.split([';', '|'])
+                    .map(str::trim)
+                    .filter(|t| !t.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut anilist_id = al_idx.and_then(|i| row.get(i)).and_then(|s| s.trim().parse::<i64>().ok());
+        let mut mangadex_id = md_idx
+            .and_then(|i| row.get(i))
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        if let Some(url) = url_idx.and_then(|i| row.get(i)) {
+            let (u_al, u_md) = extract_ids_from_url(url);
+            if anilist_id.is_none() {
+                anilist_id = u_al;
+            }
+            if mangadex_id.is_none() {
+                mangadex_id = u_md;
+            }
+        }
+
+        entries.push(ImportedFollowEntry {
+            title: title.to_string(),
+            alt_titles,
+            anilist_id,
+            mangadex_id,
+        });
+    }
+
+    if entries.is_empty() && errors.is_empty() {
+        return Err("No manga entries found in CSV".to_string());
+    }
+    Ok((entries, errors))
+}
+
+pub fn parse_follow_list_mal_xml(raw: &str) -> Result<(Vec<ImportedFollowEntry>, Vec<String>), String> {
+    let text = raw.strip_prefix('\u{FEFF}').unwrap_or(raw);
+    let doc = roxmltree::Document::parse(text).map_err(|e| format!("Invalid MAL XML: {e}"))?;
+    let root = doc.root_element();
+    if root.tag_name().name() != "myanimelist" && doc.descendants().all(|n| n.tag_name().name() != "manga") {
+        return Err("XML file does not look like a MyAnimeList manga export".to_string());
+    }
+
+    let mut entries = Vec::new();
+    let mut errors = Vec::new();
+    for (idx, node) in doc.descendants().filter(|n| n.tag_name().name() == "manga").enumerate() {
+        let child_text = |tag: &str| -> Option<String> {
+            node.children()
+                .find(|c| c.tag_name().name() == tag)
+                .and_then(|c| c.text())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+        };
+        let Some(title) = child_text("manga_title").or_else(|| child_text("series_title")) else {
+            errors.push(format!("MAL <manga> entry #{} is missing <manga_title>", idx + 1));
+            continue;
+        };
+        entries.push(ImportedFollowEntry {
+            title,
+            alt_titles: Vec::new(),
+            anilist_id: None,
+            mangadex_id: None,
+        });
+    }
+
+    if entries.is_empty() && errors.is_empty() {
+        return Err("No <manga> entries found in MAL XML".to_string());
+    }
+    Ok((entries, errors))
+}
+
+pub fn export_follow_list_csv(favorites: &[OnlineFavorite]) -> String {
+    let mut lines = vec![
+        "title,source,key,anilist_id,mangadex_id,source_id,author,status,format,year,is_nsfw,url".to_string(),
+    ];
+    for fav in favorites {
+        let it = &fav.item;
+        let url = match it.source.as_str() {
+            "anilist" => it.anilist_id.map(|id| format!("https://anilist.co/manga/{id}")).unwrap_or_default(),
+            "mangadex" => it.mangadex_id.as_ref().map(|id| format!("https://mangadex.org/title/{id}")).unwrap_or_default(),
+            "comick" => it.source_id.as_ref().map(|id| format!("https://comick.dev/comic/{id}")).unwrap_or_default(),
+            "weebcentral" => it.source_id.as_ref().map(|id| format!("{WEEBCENTRAL_BASE}/series/{id}")).unwrap_or_default(),
+            "nhentai" => it.source_id.as_ref().map(|id| format!("https://nhentai.net/g/{id}/")).unwrap_or_default(),
+            _ => String::new(),
+        };
+        let row = [
+            csv_escape(&it.title),
+            csv_escape(&it.source),
+            csv_escape(&it.key),
+            it.anilist_id.map(|v| v.to_string()).unwrap_or_default(),
+            csv_escape(it.mangadex_id.as_deref().unwrap_or("")),
+            csv_escape(it.source_id.as_deref().unwrap_or("")),
+            csv_escape(&it.author),
+            csv_escape(&it.status),
+            csv_escape(&it.format_label),
+            it.year.map(|v| v.to_string()).unwrap_or_default(),
+            if it.is_nsfw { "true".to_string() } else { "false".to_string() },
+            csv_escape(&url),
+        ]
+        .join(",");
+        lines.push(row);
+    }
+    lines.join("\n")
+}
+
+pub fn export_follow_list_mal_xml(favorites: &[OnlineFavorite]) -> String {
+    let mut xml = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<myanimelist>\n  <myinfo>\n    <user_export_type>2</user_export_type>\n");
+    xml.push_str(&format!("    <user_total_manga>{}</user_total_manga>\n  </myinfo>\n", favorites.len()));
+    for fav in favorites {
+        let it = &fav.item;
+        let db_id = it
+            .anilist_id
+            .filter(|&id| id > 0)
+            .unwrap_or(0);
+        xml.push_str("  <manga>\n");
+        xml.push_str(&format!("    <manga_mangadb_id>{db_id}</manga_mangadb_id>\n"));
+        xml.push_str(&format!("    <manga_title>{}</manga_title>\n", xml_escape(&it.title)));
+        xml.push_str("    <manga_volumes>0</manga_volumes>\n");
+        xml.push_str("    <manga_chapters>0</manga_chapters>\n");
+        xml.push_str("    <my_id>0</my_id>\n");
+        xml.push_str("    <my_read_volumes>0</my_read_volumes>\n");
+        xml.push_str("    <my_read_chapters>0</my_read_chapters>\n");
+        xml.push_str("    <my_status>Reading</my_status>\n");
+        xml.push_str("    <update_on_import>1</update_on_import>\n");
+        xml.push_str("  </manga>\n");
+    }
+    xml.push_str("</myanimelist>\n");
+    xml
+}
+
+async fn match_online_item_for_import(http: &Client, entry: &ImportedFollowEntry) -> Option<OnlineMangaItem> {
+    if let Some(md_id) = entry.mangadex_id.as_deref() {
+        let qs: Vec<(&str, String)> = vec![
+            ("includes[]", "cover_art".into()),
+            ("includes[]", "author".into()),
+            ("includes[]", "artist".into()),
+        ];
+        if let Some(resp) = get_json(http, &with_query(&format!("{MANGADEX_API}/manga/{md_id}"), &qs), TIMEOUT_MS, RETRIES).await {
+            if let Some(mapped) = resp.get("data").and_then(map_mangadex_item) {
+                return Some(mapped);
+            }
+        }
+    }
+    if let Some(al_id) = entry.anilist_id {
+        if let Some((item, _, _)) = fetch_anilist_detail(http, al_id, true).await {
+            return Some(item);
+        }
+    }
+
+    let mut search_titles = vec![entry.title.clone()];
+    search_titles.extend(entry.alt_titles.iter().cloned());
+
+    let best_from = |items: Vec<OnlineMangaItem>| -> Option<(f64, OnlineMangaItem)> {
+        let mut best: Option<(f64, OnlineMangaItem)> = None;
+        for it in items {
+            let mut candidates = vec![it.title.as_str()];
+            for alt in &it.alt_titles {
+                candidates.push(alt.as_str());
+            }
+            let score = search_titles
+                .iter()
+                .flat_map(|q| candidates.iter().map(move |c| title_similarity(q, c)))
+                .fold(0.0_f64, f64::max);
+            if score >= 0.72 && best.as_ref().is_none_or(|(b, _)| score > *b) {
+                best = Some((score, it));
+            }
+        }
+        best
+    };
+
+    let make_params = |source: &str, q: &str| OnlineBrowseParams {
+        source: source.to_string(),
+        sort: "popular".to_string(),
+        query: Some(q.to_string()),
+        genre: None,
+        page: Some(1),
+        per_page: Some(6),
+        include_nsfw: Some(true),
+        language: Some("prefer_en".to_string()),
+    };
+
+    for src in ["anilist", "mangadex", "comick", "weebcentral"] {
+        let res = browse_online(http, &make_params(src, &entry.title)).await;
+        if let Some((_, item)) = best_from(res.items) {
+            return Some(item);
+        }
+    }
+    None
+}
+
+fn is_duplicate_follow(entry: &ImportedFollowEntry, existing_items: &[OnlineMangaItem], seen_norm: &std::collections::HashSet<String>) -> bool {
+    let norm = normalize_follow_title(&entry.title);
+    if !norm.is_empty() && seen_norm.contains(&norm) {
+        return true;
+    }
+    for ex in existing_items {
+        if let (Some(a), Some(b)) = (entry.anilist_id, ex.anilist_id) {
+            if a == b {
+                return true;
+            }
+        }
+        if let (Some(a), Some(b)) = (&entry.mangadex_id, &ex.mangadex_id) {
+            if a == b {
+                return true;
+            }
+        }
+        if !norm.is_empty() && normalize_follow_title(&ex.title) == norm {
+            return true;
+        }
+        if title_similarity(&entry.title, &ex.title) >= 0.92 {
+            return true;
+        }
+        if ex.alt_titles.iter().any(|alt| title_similarity(&entry.title, alt) >= 0.92) {
+            return true;
+        }
+    }
+    false
+}
+
+pub async fn import_follow_list_content(
+    http: &Client,
+    db: &crate::db::AkashaDb,
+    raw: &str,
+    is_xml: bool,
+) -> OnlineFollowImportResult {
+    let parsed = if is_xml {
+        parse_follow_list_mal_xml(raw)
+    } else {
+        parse_follow_list_csv(raw)
+    };
+    let (entries, parse_errors) = match parsed {
+        Ok(res) => res,
+        Err(err) => {
+            return OnlineFollowImportResult {
+                error_count: 1,
+                errors: vec![err],
+                ..Default::default()
+            };
+        }
+    };
+
+    let existing: Vec<OnlineMangaItem> = db.get_online_favorites().into_iter().map(|f| f.item).collect();
+    let mut seen_norm: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut existing_keys: std::collections::HashSet<String> = existing.iter().map(|it| it.key.clone()).collect();
+
+    let mut result = OnlineFollowImportResult {
+        total_rows: entries.len() + parse_errors.len(),
+        error_count: parse_errors.len(),
+        errors: parse_errors,
+        ..Default::default()
+    };
+
+    let mut to_match: Vec<ImportedFollowEntry> = Vec::new();
+    for entry in entries {
+        if is_duplicate_follow(&entry, &existing, &seen_norm) {
+            result.duplicate_count += 1;
+            result.duplicate_titles.push(entry.title);
+            continue;
+        }
+        let norm = normalize_follow_title(&entry.title);
+        if !norm.is_empty() {
+            seen_norm.insert(norm);
+        }
+        to_match.push(entry);
+    }
+
+    // Match in bounded concurrent batches of 4 to stay fast without triggering API rate limits.
+    for chunk in to_match.chunks(4) {
+        let mut set = tokio::task::JoinSet::new();
+        for entry in chunk.iter().cloned() {
+            let client = http.clone();
+            set.spawn(async move {
+                let matched = match_online_item_for_import(&client, &entry).await;
+                (entry, matched)
+            });
+        }
+        while let Some(joined) = set.join_next().await {
+            match joined {
+                Ok((_entry, Some(item))) => {
+                    if existing_keys.contains(&item.key) || !db.add_online_favorite_if_absent(&item) {
+                        result.duplicate_count += 1;
+                        result.duplicate_titles.push(item.title);
+                    } else {
+                        existing_keys.insert(item.key);
+                        result.imported_count += 1;
+                        result.imported_titles.push(item.title);
+                    }
+                }
+                Ok((entry, None)) => {
+                    result.unmatched_count += 1;
+                    result.unmatched_titles.push(entry.title);
+                }
+                Err(e) => {
+                    result.error_count += 1;
+                    result.errors.push(format!("Lookup task failed: {e}"));
+                }
+            }
+        }
+    }
+
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2306,5 +2741,105 @@ mod tests {
         assert_eq!(parsed.summary.as_deref(), Some("x < y"));
         assert!(parsed.manga);
         assert_eq!(parsed.year, Some(2020));
+    }
+
+    #[test]
+    fn follow_list_csv_and_xml_roundtrip() {
+        let item = OnlineMangaItem {
+            key: "al:30011".into(),
+            source: "anilist".into(),
+            anilist_id: Some(30011),
+            mangadex_id: None,
+            source_id: Some("30011".into()),
+            title: "Naruto, Shippuuden \"Special\"".into(),
+            alt_titles: vec!["NARUTO".into()],
+            cover_url: None,
+            banner_url: None,
+            synopsis: String::new(),
+            author: "Kishimoto, Masashi".into(),
+            artist: String::new(),
+            year: Some(1999),
+            status: "completed".into(),
+            rating: Some(4.5),
+            popularity: None,
+            genres: vec![],
+            tags: vec![],
+            is_nsfw: false,
+            format_label: "Manga".into(),
+        };
+        let fav = OnlineFavorite { item_key: item.key.clone(), is_nsfw: false, item: item.clone(), added_at: 100 };
+
+        let csv = export_follow_list_csv(&[fav.clone()]);
+        let (csv_entries, csv_errs) = parse_follow_list_csv(&csv).expect("valid exported CSV");
+        assert!(csv_errs.is_empty());
+        assert_eq!(csv_entries.len(), 1);
+        assert_eq!(csv_entries[0].title, item.title);
+        assert_eq!(csv_entries[0].anilist_id, Some(30011));
+
+        let xml = export_follow_list_mal_xml(&[fav]);
+        let (xml_entries, xml_errs) = parse_follow_list_mal_xml(&xml).expect("valid exported MAL XML");
+        assert!(xml_errs.is_empty());
+        assert_eq!(xml_entries.len(), 1);
+        assert_eq!(xml_entries[0].title, item.title);
+
+        // MangaFire-style CSV with missing row & duplicate detection
+        let mf_csv = "\u{FEFF}title,status,url\nOne Piece,Reading,https://mangadex.org/title/a1c7c817-4e59-43b7-9365-09675a149a6f\n,Reading,\nBerserk,Completed,\n";
+        let (mf_entries, mf_errs) = parse_follow_list_csv(mf_csv).expect("mangafire CSV");
+        assert_eq!(mf_entries.len(), 2);
+        assert_eq!(mf_entries[0].mangadex_id.as_deref(), Some("a1c7c817-4e59-43b7-9365-09675a149a6f"));
+        assert_eq!(mf_errs.len(), 1);
+
+        // Invalid XML & empty CSV errors
+        assert!(parse_follow_list_mal_xml("<not-valid").is_err());
+        assert!(parse_follow_list_csv("   \n  ").is_err());
+    }
+
+    #[test]
+    fn follow_list_import_preserves_existing_and_handles_duplicates() {
+        let tmp_dir = std::env::temp_dir().join(format!("akasha-follow-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp_dir);
+        let db = crate::db::AkashaDb::open(&tmp_dir).unwrap();
+
+        let existing = OnlineMangaItem {
+            key: "al:30011".into(),
+            source: "anilist".into(),
+            anilist_id: Some(30011),
+            mangadex_id: None,
+            source_id: Some("30011".into()),
+            title: "Naruto".into(),
+            alt_titles: vec!["NARUTO -ナルト-".into()],
+            cover_url: None,
+            banner_url: None,
+            synopsis: "Preserved".into(),
+            author: String::new(),
+            artist: String::new(),
+            year: Some(1999),
+            status: "completed".into(),
+            rating: None,
+            popularity: None,
+            genres: vec![],
+            tags: vec![],
+            is_nsfw: false,
+            format_label: "Manga".into(),
+        };
+        assert!(db.add_online_favorite_if_absent(&existing));
+        // Inserting again must not overwrite or duplicate.
+        let mut modified = existing.clone();
+        modified.synopsis = "Overwritten".into();
+        assert!(!db.add_online_favorite_if_absent(&modified));
+        assert_eq!(db.get_online_favorites()[0].item.synopsis, "Preserved");
+
+        let http = Client::new();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let csv = "title,status\nNaruto,Reading\nnaruto,Completed\n,Reading\n";
+        let res = rt.block_on(import_follow_list_content(&http, &db, csv, false));
+        assert!(!res.cancelled);
+        assert_eq!(res.duplicate_count, 2);
+        assert_eq!(res.error_count, 1);
+        assert_eq!(res.imported_count, 0);
+        assert_eq!(db.get_online_favorites().len(), 1);
+
+        drop(db);
+        let _ = std::fs::remove_dir_all(&tmp_dir);
     }
 }

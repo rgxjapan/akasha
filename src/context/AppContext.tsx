@@ -79,6 +79,7 @@ interface AppContextValue {
   onlineHistory: OnlineHistoryEntry[];
   isOnlineFavorite: (itemKey: string) => boolean;
   toggleOnlineFavorite: (item: OnlineMangaItem) => Promise<void>;
+  refreshOnlineFavorites: () => Promise<void>;
   addOnlineBookmark: (input: {
     manga: OnlineMangaItem;
     chapter: OnlineChapter;
@@ -832,6 +833,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [onlineFavKeys]
   );
 
+  const refreshOnlineFavorites = useCallback(async () => {
+    const list = await window.akasha.getOnlineFavorites();
+    setOnlineFavoritesRaw(list);
+  }, []);
+
   const toggleOnlineFavorite = useCallback(
     async (item: OnlineMangaItem) => {
       const added = await window.akasha.toggleOnlineFavorite(item);
@@ -1335,6 +1341,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onlineHistory,
         isOnlineFavorite,
         toggleOnlineFavorite,
+        refreshOnlineFavorites,
         addOnlineBookmark,
         removeOnlineBookmark,
         saveOnlineProgress,

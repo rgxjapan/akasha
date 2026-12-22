@@ -472,6 +472,9 @@ pub fn scan_all(db: &AkashaDb, cache: &CacheManager, force_covers: bool, progres
     let libraries = db.get_libraries();
     let mut failure: Option<String> = None;
     for lib in &libraries {
+        if lib.path.starts_with("gdrive://") {
+            continue;
+        }
         if let Err(err) = scan_library(db, cache, lib, force_covers, false, progress) {
             failure = Some(err);
             break;

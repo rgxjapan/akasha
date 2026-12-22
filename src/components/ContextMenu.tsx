@@ -215,41 +215,45 @@ export function ContextMenu() {
           <span>Remove from Recently Read</span>
         </button>
       )}
-      <button
-        className="context-menu-item"
-        onClick={() => {
-          closeContextMenu();
-          window.akasha.revealInExplorer(s.path);
-        }}
-      >
-        <FolderOpen size={14} />
-        <span>Show in Explorer</span>
-      </button>
-      <div className="context-menu-separator" />
-      <button
-        className="context-menu-item"
-        style={{ color: '#ef4444' }}
-        onClick={async () => {
-          closeContextMenu();
-          if (
-            !window.confirm(
-              `Delete "${s.title}" from your local library and remove its files from disk? This cannot be undone.`
-            )
-          ) {
-            return;
-          }
-          try {
-            await window.akasha.deleteLocalSeries(s.id);
-            await refreshAll();
-            toast(`Deleted "${s.title}" from local library`, 'success');
-          } catch (err) {
-            toast(err instanceof Error ? err.message : 'Failed to delete series', 'error');
-          }
-        }}
-      >
-        <Trash2 size={14} />
-        <span>Delete from Local Library</span>
-      </button>
+      {!s.path.startsWith('gdrive://') && (
+        <>
+          <button
+            className="context-menu-item"
+            onClick={() => {
+              closeContextMenu();
+              window.akasha.revealInExplorer(s.path);
+            }}
+          >
+            <FolderOpen size={14} />
+            <span>Show in Explorer</span>
+          </button>
+          <div className="context-menu-separator" />
+          <button
+            className="context-menu-item"
+            style={{ color: '#ef4444' }}
+            onClick={async () => {
+              closeContextMenu();
+              if (
+                !window.confirm(
+                  `Delete "${s.title}" from your local library and remove its files from disk? This cannot be undone.`
+                )
+              ) {
+                return;
+              }
+              try {
+                await window.akasha.deleteLocalSeries(s.id);
+                await refreshAll();
+                toast(`Deleted "${s.title}" from local library`, 'success');
+              } catch (err) {
+                toast(err instanceof Error ? err.message : 'Failed to delete series', 'error');
+              }
+            }}
+          >
+            <Trash2 size={14} />
+            <span>Delete from Local Library</span>
+          </button>
+        </>
+      )}
     </div>
   );
 }

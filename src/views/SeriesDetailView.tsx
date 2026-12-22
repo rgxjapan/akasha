@@ -281,13 +281,15 @@ export function SeriesDetailView({ seriesId }: { seriesId: number }) {
               {completed ? <RotateCcw size={14} /> : <CheckCircle2 size={14} />}
               {completed ? 'Reset' : 'Mark Read'}
             </button>
-            <button
-              className="icon-btn"
-              title="Show in File Explorer"
-              onClick={() => window.akasha.revealInExplorer(item.path)}
-            >
-              <FolderOpen size={16} />
-            </button>
+            {!item.path.startsWith('gdrive://') && (
+              <button
+                className="icon-btn"
+                title="Show in File Explorer"
+                onClick={() => window.akasha.revealInExplorer(item.path)}
+              >
+                <FolderOpen size={16} />
+              </button>
+            )}
           </div>
 
           {progress > 0 && (
@@ -425,16 +427,18 @@ export function SeriesDetailView({ seriesId }: { seriesId: number }) {
               >
                 {ch.isCompleted ? <RotateCcw size={14} /> : <CheckCircle2 size={15} />}
               </button>
-              <button
-                className="icon-btn icon-btn-sm"
-                title="Show in Explorer"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  window.akasha.revealInExplorer(ch.path);
-                }}
-              >
-                <FolderOpen size={14} />
-              </button>
+              {!ch.path.startsWith('gdrive://') && (
+                <button
+                  className="icon-btn icon-btn-sm"
+                  title="Show in Explorer"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    window.akasha.revealInExplorer(ch.path);
+                  }}
+                >
+                  <FolderOpen size={14} />
+                </button>
+              )}
             </div>
           );
         })}

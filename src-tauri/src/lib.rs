@@ -4,6 +4,7 @@
 pub mod archive;
 pub mod cache;
 pub mod db;
+pub mod gdrive;
 pub mod metadata;
 pub mod models;
 pub mod nsfw;
@@ -20,7 +21,8 @@ use crate::metadata::{fetch_compound_gallery_parts, fetch_online_metadata, is_co
 use crate::models::*;
 use crate::nsfw::{detect_nsfw, NsfwCheckInput};
 use crate::online::{
-    browse_online, download_online_chapter_to_cbz, fetch_online_manga_detail, get_downloaded_online_chapter_ids,
+    browse_online, download_online_chapter_to_cbz, export_follow_list_csv, export_follow_list_mal_xml,
+    fetch_online_manga_detail, get_downloaded_online_chapter_ids, import_follow_list_content,
     is_allowed_online_image_url, open_online_chapter_payload, ChapterRef, ANILIST_GENRES,
 };
 use crate::scanner::{scan_all, scan_library};
@@ -171,6 +173,9 @@ fn setup_folder_watchers(app: &AppHandle, state: &AppState) {
     let (tx, rx) = mpsc::channel::<()>();
     let mut new_watchers = Vec::new();
     for lib in state.db.get_libraries() {
+        if gdrive::is_gdrive_path(&lib.path) {
+            continue;
+        }
         let path = PathBuf::from(&lib.path);
         if !path.exists() {
             continue;
@@ -413,6 +418,31 @@ async fn libraries_add(app: AppHandle, state: State<'_, AppState>, folder_path: 
 }
 
 #[tauri::command]
+async fn libraries_add_gdrive(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    url_or_id: String,
+    name: Option<String>,
+) -> CmdResult<LibraryFolder> {
+    let Some(folder_id) = gdrive::parse_gdrive_folder_id(&url_or_id) else {
+        return Err("Invalid Google Drive folder link or ID.".into());
+    };
+    let (root_title, _) = gdrive::list_gdrive_folder(&state.http, &folder_id).await?;
+    let lib_path = format!("gdrive://{folder_id}");
+    let display_name = name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or(root_title)
+        .unwrap_or_else(|| "Google Drive Library".to_string());
+
+    let lib = state.db.add_library(&lib_path, Some(&display_name), false)?;
+    let progress = scan_progress_emitter(&app);
+    gdrive::scan_gdrive_library(&state.http, &state.db, &state.cache, &lib, false, &progress).await?;
+    emit_library_changed(&app);
+    Ok(state.db.get_libraries().into_iter().find(|l| l.id == lib.id).unwrap_or(lib))
+}
+
+#[tauri::command]
 fn libraries_remove(app: AppHandle, state: State<'_, AppState>, id: i64) {
     state.db.remove_library(id);
     setup_folder_watchers(&app, &state);
@@ -425,6 +455,18 @@ async fn libraries_scan_all(app: AppHandle, state: State<'_, AppState>, force_co
     let progress = scan_progress_emitter(&app);
     let force = force_covers.unwrap_or(false);
     blocking(move || scan_all(&db, &cache, force, &progress)).await?;
+    let gdrive_libs: Vec<LibraryFolder> = state
+        .db
+        .get_libraries()
+        .into_iter()
+        .filter(|l| gdrive::is_gdrive_path(&l.path))
+        .collect();
+    if !gdrive_libs.is_empty() {
+        let progress = scan_progress_emitter(&app);
+        for lib in gdrive_libs {
+            let _ = gdrive::scan_gdrive_library(&state.http, &state.db, &state.cache, &lib, force, &progress).await;
+        }
+    }
     emit_library_changed(&app);
     Ok(())
 }
@@ -434,10 +476,14 @@ async fn libraries_scan_one(app: AppHandle, state: State<'_, AppState>, id: i64,
     let Some(lib) = state.db.get_libraries().into_iter().find(|l| l.id == id) else {
         return Ok(());
     };
-    let (db, cache) = (Arc::clone(&state.db), state.cache.clone());
-    let progress = scan_progress_emitter(&app);
     let force = force_covers.unwrap_or(false);
-    blocking(move || scan_library(&db, &cache, &lib, force, true, &progress)).await??;
+    let progress = scan_progress_emitter(&app);
+    if gdrive::is_gdrive_path(&lib.path) {
+        gdrive::scan_gdrive_library(&state.http, &state.db, &state.cache, &lib, force, &progress).await?;
+    } else {
+        let (db, cache) = (Arc::clone(&state.db), state.cache.clone());
+        blocking(move || scan_library(&db, &cache, &lib, force, true, &progress)).await??;
+    }
     emit_library_changed(&app);
     Ok(())
 }
@@ -828,6 +874,13 @@ fn series_clear_read_history(app: AppHandle, state: State<'_, AppState>, series_
 
 #[tauri::command]
 fn series_delete_local(app: AppHandle, state: State<'_, AppState>, series_id: i64) -> CmdResult<()> {
+    if state
+        .db
+        .get_series_by_id(series_id)
+        .is_some_and(|s| gdrive::is_gdrive_path(&s.path))
+    {
+        return Err("External Google Drive libraries are read-only. Remove the library in Settings instead.".into());
+    }
     let Some((lib_id, series_path)) = state.db.delete_local_series(series_id) else {
         return Err("Series not found".into());
     };
@@ -911,7 +964,23 @@ fn build_reader_payload(db: &AkashaDb, chapter_id: i64) -> Option<ReaderStatePay
     let chapters = db.get_chapters_by_series(series.id);
     let bookmarks = db.get_bookmarks(Some(series.id));
 
-    let pages: Vec<ChapterPageEntry> = if chapter.format == "pdf" {
+    let pages: Vec<ChapterPageEntry> = if chapter.format == "gdrive" {
+        let gpages = gdrive::parse_gdrive_pages_json(&chapter.sub_key);
+        if gpages.len() as i64 != chapter.page_count {
+            db.update_chapter_page_count(chapter.id, gpages.len() as i64);
+            chapter.page_count = gpages.len() as i64;
+        }
+        gpages
+            .iter()
+            .enumerate()
+            .map(|(idx, p)| ChapterPageEntry {
+                index: idx,
+                name: p.name.clone(),
+                url: akasha_url(&format!("page/{}/{}", chapter.id, idx)),
+                is_pdf: false,
+            })
+            .collect()
+    } else if chapter.format == "pdf" {
         let start = chapter.page_start.unwrap_or(0);
         let count = match (chapter.page_start, chapter.page_end) {
             (Some(s), Some(e)) => (e - s).max(0),
@@ -1170,6 +1239,70 @@ fn online_favs_toggle(state: State<'_, AppState>, item: OnlineMangaItem) -> bool
 }
 
 #[tauri::command]
+async fn online_favs_import(state: State<'_, AppState>, file_path: Option<String>) -> CmdResult<OnlineFollowImportResult> {
+    let picked = match file_path.filter(|p| !p.trim().is_empty()) {
+        Some(p) => Some(PathBuf::from(p)),
+        None => blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Import Online Follow List (CSV or MAL XML)")
+                .add_filter("Follow Lists (CSV, XML)", &["csv", "xml", "txt"])
+                .pick_file()
+        })
+        .await
+        .ok()
+        .flatten(),
+    };
+    let Some(path) = picked else {
+        return Ok(OnlineFollowImportResult { cancelled: true, ..Default::default() });
+    };
+    let raw = tokio::fs::read_to_string(&path)
+        .await
+        .map_err(|e| format!("Failed to read file: {e}"))?;
+    let is_xml = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+        || raw.trim_start().starts_with('<');
+    Ok(import_follow_list_content(&state.http, &state.db, &raw, is_xml).await)
+}
+
+#[tauri::command]
+async fn online_favs_export(state: State<'_, AppState>, format: String) -> CmdResult<Option<OnlineFollowExportResult>> {
+    let favorites = state.db.get_online_favorites();
+    let is_xml = format.eq_ignore_ascii_case("xml");
+    let default_name = if is_xml { "akasha-follow-list.xml" } else { "akasha-follow-list.csv" };
+    let picked = blocking(move || {
+        let mut dlg = rfd::FileDialog::new()
+            .set_title("Export Online Follow List")
+            .set_file_name(default_name);
+        dlg = if is_xml {
+            dlg.add_filter("MyAnimeList XML", &["xml"])
+        } else {
+            dlg.add_filter("CSV", &["csv"])
+        };
+        dlg.save_file()
+    })
+    .await
+    .ok()
+    .flatten();
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let content = if is_xml {
+        export_follow_list_mal_xml(&favorites)
+    } else {
+        export_follow_list_csv(&favorites)
+    };
+    tokio::fs::write(&path, content.as_bytes())
+        .await
+        .map_err(|e| format!("Failed to write export file: {e}"))?;
+    Ok(Some(OnlineFollowExportResult {
+        path: path.to_string_lossy().to_string(),
+        count: favorites.len(),
+    }))
+}
+
+#[tauri::command]
 fn online_bookmarks_list(state: State<'_, AppState>) -> Vec<OnlineBookmark> {
     state.db.get_online_bookmarks()
 }
@@ -1399,9 +1532,16 @@ async fn handle_protocol_request(app: AppHandle, request: tauri::http::Request<V
             let Some(chapter) = state.db.get_chapter_by_id(chapter_id) else {
                 return respond_text(StatusCode::NOT_FOUND, "Chapter not found");
             };
-            match blocking(move || read_chapter_page_at(&chapter, page_index)).await {
-                Ok(Some((name, bytes))) => respond(StatusCode::OK, get_mime_type(&name), "public, max-age=3600", bytes),
-                _ => respond_text(StatusCode::NOT_FOUND, "Page not found"),
+            if chapter.format == "gdrive" {
+                match gdrive::read_gdrive_page_cached(&state.http, &state.cache, &chapter, page_index).await {
+                    Some((name, bytes)) => respond(StatusCode::OK, get_mime_type(&name), "public, max-age=86400", bytes),
+                    None => respond_text(StatusCode::BAD_GATEWAY, "Failed to load Google Drive page"),
+                }
+            } else {
+                match blocking(move || read_chapter_page_at(&chapter, page_index)).await {
+                    Ok(Some((name, bytes))) => respond(StatusCode::OK, get_mime_type(&name), "public, max-age=3600", bytes),
+                    _ => respond_text(StatusCode::NOT_FOUND, "Page not found"),
+                }
             }
         }
 
@@ -1584,6 +1724,7 @@ pub fn run() {
             settings_update,
             libraries_list,
             libraries_add,
+            libraries_add_gdrive,
             libraries_remove,
             libraries_scan_all,
             libraries_scan_one,
@@ -1643,6 +1784,8 @@ pub fn run() {
             online_open_downloads_folder,
             online_favs_list,
             online_favs_toggle,
+            online_favs_import,
+            online_favs_export,
             online_bookmarks_list,
             online_bookmarks_add,
             online_bookmarks_remove,

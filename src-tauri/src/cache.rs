@@ -12,6 +12,7 @@ pub struct CacheManager {
     pub root: PathBuf,
     pub covers_dir: PathBuf,
     pub thumbs_dir: PathBuf,
+    pub gdrive_dir: PathBuf,
 }
 
 /// Stable 128-bit FNV-1a hex digest: cache file names must not change between runs.
@@ -50,9 +51,24 @@ impl CacheManager {
         let root = app_data_dir.join("cache");
         let covers_dir = root.join("covers");
         let thumbs_dir = root.join("thumbs");
+        let gdrive_dir = root.join("gdrive");
         let _ = fs::create_dir_all(&covers_dir);
         let _ = fs::create_dir_all(&thumbs_dir);
-        Self { root, covers_dir, thumbs_dir }
+        let _ = fs::create_dir_all(&gdrive_dir);
+        Self { root, covers_dir, thumbs_dir, gdrive_dir }
+    }
+
+    pub fn gdrive_page_path(&self, file_id: &str, name: &str) -> PathBuf {
+        let ext = Path::new(name)
+            .extension()
+            .and_then(|e| e.to_str())
+            .filter(|e| !e.is_empty() && e.len() <= 5 && e.chars().all(|c| c.is_ascii_alphanumeric()))
+            .unwrap_or("jpg");
+        let safe_id: String = file_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-')
+            .collect();
+        self.gdrive_dir.join(format!("{safe_id}.{ext}"))
     }
 
     pub fn cover_file_path(&self, key: &str) -> PathBuf {
@@ -106,6 +122,7 @@ impl CacheManager {
         let _ = fs::remove_dir_all(&self.root);
         let _ = fs::create_dir_all(&self.covers_dir);
         let _ = fs::create_dir_all(&self.thumbs_dir);
+        let _ = fs::create_dir_all(&self.gdrive_dir);
     }
 
     pub fn size_bytes(&self) -> u64 {

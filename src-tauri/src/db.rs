@@ -1546,6 +1546,18 @@ impl AkashaDb {
         }
     }
 
+    /// Inserts an online favorite only if its `item_key` is not already stored (preserves existing entries).
+    pub fn add_online_favorite_if_absent(&self, item: &OnlineMangaItem) -> bool {
+        let Ok(conn) = self.conn.lock() else { return false };
+        let json_str = serde_json::to_string(item).unwrap_or_default();
+        conn.execute(
+            "INSERT OR IGNORE INTO online_favorites (item_key, is_nsfw, item_json, added_at) VALUES (?1, ?2, ?3, ?4)",
+            params![item.key, item.is_nsfw as i64, json_str, now_ms()],
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
+    }
+
     fn query_online_bookmarks(conn: &Connection) -> Vec<OnlineBookmark> {
         struct Raw {
             id: i64,
@@ -1754,7 +1766,11 @@ impl AkashaDb {
 
 /// v1 used path.resolve(): absolute, no trailing separator. Avoids duplicate libraries for "C:\Manga\" vs "C:\Manga".
 pub fn normalize_folder_path(folder_path: &str) -> String {
-    let p = Path::new(folder_path);
+    let trimmed = folder_path.trim();
+    if trimmed.starts_with("gdrive://") {
+        return trimmed.to_string();
+    }
+    let p = Path::new(trimmed);
     let abs = if p.is_absolute() {
         p.to_path_buf()
     } else {

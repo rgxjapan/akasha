@@ -101,6 +101,7 @@ export function initAkashaBridge(): void {
     // Libraries
     getLibraries: () => invoke('libraries_list'),
     addLibrary: (folderPath, name) => invoke('libraries_add', { folderPath, name }),
+    addExternalLibrary: (urlOrId, name) => invoke('libraries_add_gdrive', { urlOrId, name }),
     removeLibrary: (id) => invoke('libraries_remove', { id }),
     scanAllLibraries: (forceCovers = false) => invoke('libraries_scan_all', { forceCovers }),
     scanLibrary: (id, forceCovers = false) => invoke('libraries_scan_one', { id, forceCovers }),
@@ -194,6 +195,8 @@ export function initAkashaBridge(): void {
     openOnlineDownloadsFolder: () => invoke('online_open_downloads_folder'),
     getOnlineFavorites: () => invoke('online_favs_list'),
     toggleOnlineFavorite: (item) => invoke('online_favs_toggle', { item }),
+    importOnlineFollowList: (filePath) => invoke('online_favs_import', { filePath }),
+    exportOnlineFollowList: (format) => invoke('online_favs_export', { format }),
     getOnlineBookmarks: () => invoke('online_bookmarks_list'),
     addOnlineBookmark: (input) => invoke('online_bookmarks_add', { input }),
     removeOnlineBookmark: (id) => invoke('online_bookmarks_remove', { id }),

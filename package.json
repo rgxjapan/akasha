@@ -1,7 +1,7 @@
 {
   "name": "akasha",
   "productName": "Akasha",
-  "version": "6.1.1",
+  "version": "6.2.0",
   "description": "A native Windows manga & comic library and reader: the original Akasha interface on a Rust (Tauri v2) core.",
   "author": "rgxjapan (kawaiisenpai) <https://github.com/rgxjapan>",
   "homepage": "https://github.com/rgxjapan/tanko",

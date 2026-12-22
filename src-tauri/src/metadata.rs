@@ -20,8 +20,12 @@ static RE_EQUALS: Lazy<Regex> = Lazy::new(|| Regex::new(r"=[^=]*=").unwrap());
 static RE_PARENS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\([^)]*\)").unwrap());
 static RE_WS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\s+").unwrap());
 static RE_EDITION_WORDS: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)\b(collection|omnibus|complete|anthology|vol(?:ume)?\.?\s*\d+(?:\s*-\s*\d+)?)\b").unwrap()
+    Regex::new(
+        r"(?i)\b(?:collection|omnibus|complete|anthology|digital|uncensored|official|colored|full\s*color|raw|vol(?:ume)?\.?\s*\d+(?:\s*-\s*\d+)?|(?:ch(?:apter|ap)?|ep(?:isode)?|part)\.?\s*\d+(?:\.\d+)?(?:\s*-\s*\d+(?:\.\d+)?)?|v\d+|c\d+)\b",
+    )
+    .unwrap()
 });
+static RE_HASH_CH: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(?:^|\s)#\d+(?:\s*-\s*\d+)?\b").unwrap());
 static RE_CODE_ONLY: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[\s\[\]()&#,+\-_0-9]+$").unwrap());
 static RE_CODE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(\d{5,7})\b").unwrap());
 static RE_BRACKET_CODE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\[(](\d{5,7})[\])]").unwrap());
@@ -54,9 +58,15 @@ pub fn clean_search_query(raw_title: &str) -> (String, String) {
     let without_ext = RE_MEDIA_EXT.replace(raw_title, "");
     let s = RE_SQUARE.replace_all(&without_ext, " ");
     let s = RE_CURLY.replace_all(&s, " ");
-    let full_clean = collapse_ws(&s.replace('_', " "));
+    let mut normalized = s.replace('_', " ");
+    if normalized.matches('.').count() >= 2 {
+        normalized = normalized.replace('.', " ");
+    }
+    let full_clean = collapse_ws(&normalized);
     let q = RE_PARENS.replace_all(&full_clean, " ");
+    let q = RE_HASH_CH.replace_all(&q, " ");
     let query = collapse_ws(&RE_EDITION_WORDS.replace_all(&q, " "));
+    let query = query.trim_matches(|c: char| c == '-' || c == '·' || c.is_whitespace()).to_string();
     (if query.is_empty() { full_clean.clone() } else { query }, full_clean)
 }
 
@@ -306,16 +316,19 @@ fn non_empty(s: String) -> Option<String> {
 
 async fn search_anilist(http: &Client, query: &str) -> Option<MetadataPreviewResult> {
     let gql = r#"query ($search: String) {
-    Media(search: $search, type: MANGA) {
-      title { romaji english }
-      description(asHtml: false)
-      averageScore
-      status
-      isAdult
-      startDate { year }
-      genres
-      tags { name }
-      staff(perPage: 8) { edges { role node { name { full } } } }
+    Page(page: 1, perPage: 5) {
+      media(search: $search, type: MANGA, sort: [SEARCH_MATCH]) {
+        title { romaji english native }
+        synonyms
+        description(asHtml: false)
+        averageScore
+        status
+        isAdult
+        startDate { year }
+        genres
+        tags { name }
+        staff(perPage: 8) { edges { role node { name { full } } } }
+      }
     }
   }"#;
     let resp = post_json(
@@ -326,14 +339,36 @@ async fn search_anilist(http: &Client, query: &str) -> Option<MetadataPreviewRes
         0,
     )
     .await?;
-    let m = resp.pointer("/data/Media").filter(|m| !m.is_null())?;
+    let list = resp.pointer("/data/Page/media").and_then(Value::as_array)?;
 
-    let english = m.pointer("/title/english").and_then(Value::as_str).unwrap_or("");
-    let romaji = m.pointer("/title/romaji").and_then(Value::as_str).unwrap_or("");
-    if title_similarity(query, english).max(title_similarity(query, romaji)) < 0.45 {
+    let mut best: Option<(&Value, f64, String)> = None;
+    for item in list {
+        let english = item.pointer("/title/english").and_then(Value::as_str).unwrap_or("");
+        let romaji = item.pointer("/title/romaji").and_then(Value::as_str).unwrap_or("");
+        let native = item.pointer("/title/native").and_then(Value::as_str).unwrap_or("");
+        let mut score = title_similarity(query, english)
+            .max(title_similarity(query, romaji))
+            .max(title_similarity(query, native));
+        for syn in item.get("synonyms").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(s) = syn.as_str() {
+                score = score.max(title_similarity(query, s));
+            }
+        }
+        let display = if !english.is_empty() {
+            english
+        } else if !romaji.is_empty() {
+            romaji
+        } else {
+            native
+        };
+        if !display.is_empty() && best.as_ref().is_none_or(|b| score > b.1) {
+            best = Some((item, score, display.to_string()));
+        }
+    }
+    let (m, score, display_title) = best?;
+    if score < 0.48 {
         return None;
     }
-    let display_title = if english.is_empty() { romaji } else { english }.to_string();
 
     let mut author = String::new();
     let mut artist = String::new();
@@ -498,9 +533,90 @@ pub async fn fetch_compound_gallery_parts(http: &Client, title_or_path: &str) ->
     Some(parts).filter(|p| p.len() >= 2)
 }
 
+async fn search_comick(http: &Client, query: &str) -> Option<MetadataPreviewResult> {
+    let url = with_query(
+        "https://api.comick.dev/v1.0/search",
+        &[("q", query.to_string()), ("limit", "5".into()), ("tachiyomi", "true".into())],
+    );
+    let list = get_json(http, &url, TIMEOUT_MS, 0).await?;
+    let arr = list.as_array()?;
+    let mut best: Option<(&Value, f64, String, String)> = None;
+    for item in arr {
+        let Some(title) = item.get("title").and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let mut score = title_similarity(query, title);
+        for alt in item.get("md_titles").and_then(Value::as_array).into_iter().flatten() {
+            if let Some(t) = alt.get("title").and_then(Value::as_str) {
+                score = score.max(title_similarity(query, t));
+            }
+        }
+        let slug = item.get("slug").and_then(Value::as_str).unwrap_or("").to_string();
+        if !slug.is_empty() && best.as_ref().is_none_or(|b| score > b.1) {
+            best = Some((item, score, title.to_string(), slug));
+        }
+    }
+    let (item, score, title, slug) = best?;
+    if score < 0.50 {
+        return None;
+    }
+
+    let detail = get_json(http, &format!("https://api.comick.dev/comic/{slug}?tachiyomi=true"), TIMEOUT_MS, 0).await;
+    let comic = detail.as_ref().and_then(|d| d.get("comic")).unwrap_or(item);
+    let join_names = |key: &str| -> String {
+        detail
+            .as_ref()
+            .and_then(|d| d.get(key))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|x| x.get("name").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let status = match comic.get("status").and_then(Value::as_i64).unwrap_or(0) {
+        1 => "ongoing",
+        2 => "completed",
+        3 => "cancelled",
+        4 => "hiatus",
+        _ => "unknown",
+    };
+    let content_rating = comic.get("content_rating").and_then(Value::as_str).unwrap_or("safe");
+    let genres: Vec<String> = comic
+        .get("md_comic_md_genres")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|g| g.pointer("/md_genres/name").and_then(Value::as_str).map(str::to_string))
+        .take(8)
+        .collect();
+    let desc = comic.get("desc").and_then(Value::as_str).unwrap_or("");
+
+    Some(ok_result(
+        "comick",
+        title,
+        SeriesMetadataUpdate {
+            author: non_empty(join_names("authors")),
+            artist: non_empty(join_names("artists")),
+            year: Some(comic.get("year").and_then(Value::as_i64)),
+            status: Some(status.to_string()),
+            synopsis: non_empty(desc.to_string()).map(|d| strip_html(&d)),
+            genres: if genres.is_empty() { None } else { Some(genres) },
+            is_nsfw: Some(content_rating == "erotica" || content_rating == "pornographic").filter(|n| *n),
+            ..Default::default()
+        },
+    ))
+}
+
 pub async fn fetch_online_metadata(http: &Client, title: &str, file_path: Option<&str>, is_nsfw: bool) -> MetadataPreviewResult {
     // 1. Direct gallery code lookup ("313521", "473755 & 506935", "Title [688028]")
-    let codes = extract_gallery_codes(title);
+    let mut codes = extract_gallery_codes(title);
+    if codes.is_empty() {
+        if let Some(fp) = file_path {
+            let base = fp.rsplit(['\\', '/']).next().unwrap_or(fp);
+            codes = extract_gallery_codes(base);
+        }
+    }
     if !codes.is_empty() {
         if let Some(found) = lookup_gallery_codes(http, &codes).await {
             return found;
@@ -521,13 +637,17 @@ pub async fn fetch_online_metadata(http: &Client, title: &str, file_path: Option
         has_synopsis(r) && title_similarity(&query, r.matched_title.as_deref().unwrap_or("")) >= 0.72
     };
 
-    // AniList first for official manga synopses, then MangaDex (covers every content rating)
+    // AniList first for official manga synopses, then MangaDex, then ComicK
     let al = search_anilist(http, &query).await;
     if let Some(r) = al.as_ref().filter(|r| strong(r)) {
         return r.clone();
     }
     let md = search_mangadex(http, &query).await;
     if let Some(r) = md.as_ref().filter(|r| strong(r)) {
+        return r.clone();
+    }
+    let ck = search_comick(http, &query).await;
+    if let Some(r) = ck.as_ref().filter(|r| strong(r)) {
         return r.clone();
     }
     if looks_adult {
@@ -543,7 +663,10 @@ pub async fn fetch_online_metadata(http: &Client, title: &str, file_path: Option
     if let Some(r) = md.as_ref().filter(|r| has_synopsis(r)) {
         return r.clone();
     }
-    al.or(md).unwrap_or_else(|| failure(format!("No online match found for \"{query}\".")))
+    if let Some(r) = ck.as_ref().filter(|r| has_synopsis(r)) {
+        return r.clone();
+    }
+    al.or(md).or(ck).unwrap_or_else(|| failure(format!("No online match found for \"{query}\".")))
 }
 
 #[cfg(test)]
@@ -566,6 +689,12 @@ mod tests {
         let (query, full) = clean_search_query("[Group] My_Series (Digital) Vol. 3 {tag}.cbz");
         assert_eq!(full, "My Series (Digital) Vol. 3");
         assert_eq!(query, "My Series");
+
+        let (q2, _) = clean_search_query("Solo.Leveling.Ch.1-200.Digital.cbz");
+        assert_eq!(q2, "Solo Leveling");
+
+        let (q3, _) = clean_search_query("Dr. Stone c001 [Official]");
+        assert_eq!(q3, "Dr. Stone");
     }
 
     #[test]

@@ -53,6 +53,8 @@ export function formatLabel(fmt: ChapterFormat): string {
       return 'CB7';
     case 'pdf':
       return 'PDF';
+    case 'gdrive':
+      return 'GDRIVE';
     default:
       return String(fmt).toUpperCase();
   }

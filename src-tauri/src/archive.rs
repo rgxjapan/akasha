@@ -466,10 +466,11 @@ fn leading_int(s: &str) -> Option<i64> {
 
 // ==================== VOLUME / CHAPTER NUMBER PARSING ====================
 
-static RE_VOL: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(?:vol(?:ume)?\.?\s*|v)(\d+(?:\.\d+)?)").unwrap());
-static RE_CH: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(?:ch(?:apter)?\.?\s*|c|#)(\d+(?:\.\d+)?)").unwrap());
+static RE_VOL: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\b(?:vol(?:ume)?\.?\s*|v)(\d+(?:\.\d+)?)").unwrap());
+static RE_CH: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(?:\b(?:ch(?:apter)?\.?\s*|c)|#)(\d+(?:\.\d+)?)").unwrap());
 static RE_CH_EP: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)(?:ch(?:apter)?\.?\s*|ep(?:isode)?\.?\s*|c|#)(\d+(?:\.\d+)?)").unwrap());
+    Lazy::new(|| Regex::new(r"(?i)(?:\b(?:ch(?:apter)?\.?\s*|ep(?:isode)?\.?\s*|c)|#)(\d+(?:\.\d+)?)").unwrap());
+static RE_BRACKET_TAGS: Lazy<Regex> = Lazy::new(|| Regex::new(r"\[[^\]]*\]|\([^)]*\)").unwrap());
 static RE_NUM: Lazy<Regex> = Lazy::new(|| Regex::new(r"\d+(?:\.\d+)?").unwrap());
 static RE_MEDIA_EXT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\.(cbz|zip|cbr|rar|cb7|7z|pdf)$").unwrap());
 static RE_IMAGE_EXT: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)\.(jpg|jpeg|png|webp|avif|gif|bmp|jfif)$").unwrap());
@@ -487,11 +488,12 @@ fn parse_vol_ch(clean: &str, with_episode: bool) -> VolCh {
     let volume = vol_match.as_ref().and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<f64>().ok());
     let mut number = ch_re.captures(clean).and_then(|c| c.get(1)).and_then(|m| m.as_str().parse::<f64>().ok());
     if number.is_none() {
-        // Strip the volume token and take the last standalone number
-        let stripped = match vol_match.as_ref().and_then(|c| c.get(0)) {
+        // Strip the volume token and bracketed tags (years/resolutions/groups) before taking the last standalone number
+        let no_vol = match vol_match.as_ref().and_then(|c| c.get(0)) {
             Some(m) => format!("{} {}", &clean[..m.start()], &clean[m.end()..]),
             None => clean.to_string(),
         };
+        let stripped = RE_BRACKET_TAGS.replace_all(&no_vol, " ");
         number = RE_NUM.find_iter(&stripped).last().and_then(|m| m.as_str().parse::<f64>().ok());
     }
     VolCh {
@@ -545,12 +547,21 @@ static RE_FN_VOL_CH: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(?i)\b(?:vol(?:ume)?\.?\s*|v)(\d+(?:\.\d+)?)[\s\-._]*(?:ch(?:apter)?\.?\s*|c)(\d+(?:\.\d+)?)(?:[\s\-._p]|$)").unwrap()
 });
 static RE_FN_CH: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?i)\b(chapter|chap|ch|episode|ep)\.?\s*(\d+(?:\.\d+)?)(?:[\s\-._p]|$)").unwrap()
+    Regex::new(r"(?i)\b(chapter|chap|ch|episode|ep|c)\.?\s*(\d+(?:\.\d+)?)(?:[\s\-._p]|$)").unwrap()
 });
+static RE_FN_NUM_PAIR: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"^(\d{1,4}(?:\.\d+)?)[-_](\d{1,4})$").unwrap()
+});
+static RE_PURE_NUM_LABEL: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\d{1,4}(?:\.\d+)?$").unwrap());
 static RE_PAREN_GROUP: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\d{1,4}(?:\.\d+)?)\s*\((\d+)\)$").unwrap());
 
 fn normalize_chapter_label(raw: &str) -> String {
     let cleaned = RE_WS.replace_all(&raw.replace('_', " "), " ").trim().to_string();
+    if RE_PURE_NUM_LABEL.is_match(&cleaned) {
+        if let Ok(n) = cleaned.parse::<f64>() {
+            return format!("Chapter {}", fmt_num(n));
+        }
+    }
     // Expand shorthand like "ch02" / "c03" into "Chapter 2" / "Vol 1 · Chapter 2"
     if RE_SHORTHAND_LABEL.is_match(&cleaned) {
         let parsed = parse_slice_vol_and_ch(&cleaned);
@@ -600,6 +611,15 @@ fn extract_filename_chapter_key(page_path: &str) -> Option<FilenameKey> {
         return Some(FilenameKey {
             key: format!("{}-{}", word.to_lowercase(), fmt_num(ch)),
             title: format!("{} {}", word, fmt_num(ch)),
+            volume: None,
+            number: Some(ch),
+        });
+    }
+    if let Some(c) = RE_FN_NUM_PAIR.captures(stem) {
+        let ch: f64 = c.get(1)?.as_str().parse().ok()?;
+        return Some(FilenameKey {
+            key: format!("num-{}", fmt_num(ch)),
+            title: format!("Chapter {}", fmt_num(ch)),
             volume: None,
             number: Some(ch),
         });
@@ -804,6 +824,8 @@ mod tests {
         assert_eq!(parse_chapter_number("Volume 2 Chapter 3"), VolCh { number: Some(3.0), volume: Some(2.0) });
         assert_eq!(parse_chapter_number("012 [Group]").number, Some(12.0));
         assert_eq!(parse_chapter_number("Issue 01.pdf").number, Some(1.0));
+        assert_eq!(parse_chapter_number("My Manga (2024) - 012 [Digital].cbz"), VolCh { number: Some(12.0), volume: None });
+        assert_eq!(parse_chapter_number("Naruto c007.cbz"), VolCh { number: Some(7.0), volume: None });
         assert_eq!(parse_chapter_number("Extras"), VolCh { number: None, volume: None });
     }
 
@@ -829,6 +851,14 @@ mod tests {
         let slices = detect_chapters_in_page_list(&pages).expect("two chapters");
         assert_eq!(slices[0].sub_key, "fn:chapter-1");
         assert_eq!(slices[1].title, "Chapter 2");
+
+        let c_pages = names(&["c001_001.jpg", "c001_002.jpg", "c002_001.jpg", "c002_002.jpg"]);
+        let c_slices = detect_chapters_in_page_list(&c_pages).expect("c-prefix chapters");
+        assert_eq!((c_slices[0].number, c_slices[1].number), (Some(1.0), Some(2.0)));
+
+        let pair_pages = names(&["001-001.jpg", "001-002.jpg", "002-001.jpg", "002-002.jpg"]);
+        let pair_slices = detect_chapters_in_page_list(&pair_pages).expect("numeric pair chapters");
+        assert_eq!((pair_slices[0].number, pair_slices[1].number), (Some(1.0), Some(2.0)));
     }
 
     #[test]

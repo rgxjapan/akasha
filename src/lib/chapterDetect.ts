@@ -127,7 +127,8 @@ function buildSplitsFromStarts(
  */
 export function computeChapterBoundaries(
   stats: PageVisualStat[],
-  total: number
+  total: number,
+  sampleStep = 1
 ): { starts: number[]; reason: string } | null {
   if (total < 24 || stats.length < 16) return null;
 
@@ -154,7 +155,9 @@ export function computeChapterBoundaries(
     // Filter out consecutive color pages (e.g., a 2-3 page color opening/insert inside a chapter)
     const isolatedColorStarts: number[] = [];
     for (const idx of colorCoverIndices) {
-      const prevWasColor = stats.some((s) => s.index === idx - 1 && s.sat >= 0.18);
+      const prevWasColor = stats.some(
+        (s) => s.index < idx && idx - s.index <= sampleStep && s.sat >= 0.18
+      );
       if (!prevWasColor) {
         isolatedColorStarts.push(idx);
       }
@@ -262,9 +265,10 @@ export async function detectVisualChaptersForChapter(
     }
   }
 
+  const pdfStep = isPdf && total > 100 ? 2 : 1;
   // 3. If compound gallery codes exist, snap proportional API boundaries to the nearest visual divider!
   if (compoundParts && compoundParts.length >= 2) {
-    const visual = computeChapterBoundaries(stats, total);
+    const visual = computeChapterBoundaries(stats, total, pdfStep);
     const apiTotal = compoundParts.reduce((s, p) => s + p.numPages, 0);
     const splits: DetectedChapterSplit[] = [];
     let cursor = 0;
@@ -296,7 +300,7 @@ export async function detectVisualChaptersForChapter(
   }
 
   // 4. Pure visual boundary splits
-  const detected = computeChapterBoundaries(stats, total);
+  const detected = computeChapterBoundaries(stats, total, pdfStep);
   if (!detected || detected.starts.length === 0) return null;
 
   const prefix = isPdf ? 'pdf' : 'vis';

@@ -6,7 +6,7 @@
 
 **A Windows 10/11 manga & comic library and reader — native Rust (Tauri v2) core with local + multi-source online reading.**
 
-Version 6.1 · formerly known as Tankō
+Version 6.2 · formerly known as Tankō
 
 </div>
 
@@ -14,7 +14,7 @@ Version 6.1 · formerly known as Tankō
 
 ## Architecture
 
-| | v1.0 (Electron) | v6.1 (Tauri v2 + Rust) |
+| | v1.0 (Electron) | v6.2 (Tauri v2 + Rust) |
 |---|---|---|
 | Interface | React + Fluent styling | React 19 + TypeScript + Vite |
 | Backend | Node.js / TypeScript | Native Rust (`akasha_lib`) |
@@ -26,7 +26,8 @@ A database left by an earlier Tankō install (`tanko.sqlite`) is automatically m
 
 ## Features
 
-- **Local library:** Image folders, **CBZ/ZIP**, **CBR/RAR**, **CB7/7Z**, and **PDF**; `ComicInfo.xml` import, natural sorting, automatic chapter detection inside volume archives, live folder watching, drag-and-drop import, right-click actions to remove from Recently Read or delete from Local Library.
+- **Local library:** Image folders, **CBZ/ZIP**, **CBR/RAR**, **CB7/7Z**, and **PDF**; `ComicInfo.xml` import, natural sorting, improved chapter/volume parsing and in-archive chapter separation, multi-source metadata matching (AniList, MangaDex, ComicK, nhentai codes), live folder watching, drag-and-drop import, right-click actions to remove from Recently Read or delete from Local Library.
+- **External Google Drive Libraries:** Add read-only shared Google Drive folders (*"Anyone with the link – Viewer"*) via **Settings → Library Folders → Add External Library**; streams chapter images on demand with local disk caching.
 - **Reader:** Single page, double-page spread, and vertical webtoon modes; RTL / LTR; fit modes, zoom and pan; brightness, contrast, warm tint, and grayscale; bookmarks with thumbnails; fullscreen.
 - **Auto-Slide / Auto-Scroll:** Press `P` (or the Auto button) in either reader to advance pages or scroll the webtoon strip on a 1–60 second timer, continuing into the next chapter.
 - **Library tools:** Continue reading, favourites, collections, metadata editor, custom covers, online metadata lookup, and offline NSFW detection.
@@ -37,6 +38,7 @@ A database left by an earlier Tankō install (`tanko.sqlite`) is automatically m
   - **Discovery & Catalogs:** **AniList**, **MangaDex**, **ComicK**, **WeebCentral**, **nhentai** (including direct gallery code lookup like `706958`), and **MangaPill** fallback.
   - **Smart Chapter Switcher & Auto-Download:** Automatically selects the source with the most English chapters across MangaDex, WeebCentral, and MangaPill, lets you switch chapter providers in one click, and auto-selects the best working provider when saving `.cbz` chapters to `Downloads\Akasha Downloads`.
   - **Detail Discovery:** **Prequel & Sequel**, **Read Similar to This**, and **From the Same Creator** sections underneath the chapter list.
+  - **Follow List Import / Export:** Import CSV (MangaFire, MangaDex, etc.) or MyAnimeList (MAL) XML follow lists with automatic title matching and deduplication, or export your follow list to CSV / MAL XML under **Settings → Online Mode**.
 
 See [USER_GUIDE.md](USER_GUIDE.md) for a complete walkthrough of all features and shortcuts.
 

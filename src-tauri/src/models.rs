@@ -536,3 +536,25 @@ pub struct OnlineHistoryInput {
     pub page_index: i64,
     pub total_pages: i64,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineFollowImportResult {
+    pub cancelled: bool,
+    pub total_rows: usize,
+    pub imported_count: usize,
+    pub duplicate_count: usize,
+    pub unmatched_count: usize,
+    pub error_count: usize,
+    pub imported_titles: Vec<String>,
+    pub duplicate_titles: Vec<String>,
+    pub unmatched_titles: Vec<String>,
+    pub errors: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineFollowExportResult {
+    pub path: String,
+    pub count: usize,
+}
