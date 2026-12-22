@@ -57,14 +57,28 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
   const [pageIndex, setPageIndex] = useState(0);
   const [failedPages, setFailedPages] = useState<Record<number, number>>({});
 
+  const prefsKey = `akasha.onlineReaderPrefs.${manga.key}`;
+  const storedPrefs = useMemo(() => {
+    try {
+      const raw = localStorage.getItem(prefsKey);
+      return raw ? (JSON.parse(raw) as { mode?: ReadingMode; direction?: ReadingDirection }) : null;
+    } catch {
+      return null;
+    }
+  }, [prefsKey]);
+
   const [mode, setMode] = useState<ReadingMode>(
-    manga.formatLabel === 'Manhwa' || manga.formatLabel === 'Manhua'
-      ? 'webtoon'
-      : settings?.defaultReadingMode ?? 'single'
+    storedPrefs?.mode ??
+      (manga.formatLabel === 'Manhwa' || manga.formatLabel === 'Manhua'
+        ? 'webtoon'
+        : settings?.defaultReadingMode ?? 'single')
   );
   const [direction, setDirection] = useState<ReadingDirection>(
-    manga.formatLabel === 'Manga' ? 'rtl' : 'ltr'
+    storedPrefs?.direction ?? (manga.formatLabel === 'Manga' ? 'rtl' : 'ltr')
   );
+  const [widePages, setWidePages] = useState<Record<number, boolean>>({});
+  const offsetCover = settings?.doublePageOffsetCover ?? true;
+  const autoWide = settings?.autoDetectWidePages ?? true;
   const [hudVisible, setHudVisible] = useState(true);
   const [drawer, setDrawer] = useState<'none' | 'chapters' | 'settings'>('none');
   const [isFullscreen, setIsFullscreen] = useState(false);
@@ -95,6 +109,16 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
   const draggingRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const wheelLockRef = useRef(0);
   const initialPageRef = useRef<number | null>(initialPage ?? null);
+  const prefetchedChaptersRef = useRef<Map<string, typeof pages>>(new Map());
+  const prefetchingKeysRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(prefsKey, JSON.stringify({ mode, direction }));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [prefsKey, mode, direction]);
 
   useEffect(() => {
     setCurrentChapter(chapter);
@@ -114,9 +138,23 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
     setPages([]);
     setPageIndex(0);
     setFailedPages({});
+    setWidePages({});
     setZoom(1);
     setPan({ x: 0, y: 0 });
     if (webtoonRef.current) webtoonRef.current.scrollTop = 0;
+
+    const cached = prefetchedChaptersRef.current.get(currentChapter.id);
+    if (cached && cached.length > 0) {
+      setPages(cached);
+      if (initialPageRef.current != null) {
+        const target = Math.max(0, Math.min(cached.length - 1, initialPageRef.current));
+        initialPageRef.current = null;
+        didInitialScrollRef.current = false;
+        setPageIndex(target);
+      }
+      setLoading(false);
+      return;
+    }
 
     window.akasha
       .openOnlineChapter(manga, currentChapter, chapters)
@@ -146,16 +184,44 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
     };
   }, [manga, currentChapter, chapters]);
 
-  // Preload next 3 pages
+  // Preload next N pages + next chapter when approaching the end
   useEffect(() => {
     if (pages.length === 0) return;
-    const end = Math.min(pages.length - 1, pageIndex + 3);
+    const count = settings?.preloadCount ?? 3;
+    const end = Math.min(pages.length - 1, pageIndex + count);
     for (let i = pageIndex + 1; i <= end; i++) {
       const img = new Image();
       img.decoding = 'async';
       img.src = pages[i].url;
     }
-  }, [pages, pageIndex]);
+
+    const idx = chapters.findIndex((c) => c.id === currentChapter.id);
+    const upcoming = idx >= 0 && idx < chapters.length - 1 ? chapters[idx + 1] : null;
+    if (
+      upcoming &&
+      !prefetchedChaptersRef.current.has(upcoming.id) &&
+      !prefetchingKeysRef.current.has(upcoming.id) &&
+      (mode === 'webtoon' || pageIndex >= Math.max(0, pages.length - 4))
+    ) {
+      prefetchingKeysRef.current.add(upcoming.id);
+      window.akasha
+        .openOnlineChapter(manga, upcoming, chapters)
+        .then((res) => {
+          if (res && res.pages.length > 0) {
+            prefetchedChaptersRef.current.set(upcoming.id, res.pages);
+            for (const p of res.pages.slice(0, 2)) {
+              const img = new Image();
+              img.decoding = 'async';
+              img.src = p.url;
+            }
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          prefetchingKeysRef.current.delete(upcoming.id);
+        });
+    }
+  }, [pages, pageIndex, settings?.preloadCount, manga, currentChapter, chapters, mode]);
 
   const currentIdx = chapters.findIndex((c) => c.id === currentChapter.id);
   const prevChapter = currentIdx > 0 ? chapters[currentIdx - 1] : null;
@@ -164,9 +230,12 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
   const displayedIndices = useMemo(() => {
     if (pages.length === 0) return [];
     if (mode !== 'double') return [pageIndex];
-    if (pageIndex === 0 || pageIndex + 1 >= pages.length) return [pageIndex];
+    if (offsetCover && pageIndex === 0) return [0];
+    if (autoWide && widePages[pageIndex]) return [pageIndex];
+    if (pageIndex + 1 >= pages.length) return [pageIndex];
+    if (autoWide && widePages[pageIndex + 1]) return [pageIndex];
     return [pageIndex, pageIndex + 1];
-  }, [mode, pageIndex, pages.length]);
+  }, [mode, pageIndex, pages.length, offsetCover, autoWide, widePages]);
 
   const visualSpread =
     mode === 'double' && direction === 'rtl' && displayedIndices.length === 2
@@ -871,6 +940,12 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
                   src={retryUrl(idx, p.url)}
                   alt={p.name}
                   decoding="async"
+                  onLoad={(e) => {
+                    const img = e.currentTarget;
+                    if (img.naturalWidth > 0 && img.naturalHeight > 0 && img.naturalWidth > img.naturalHeight * 1.15) {
+                      setWidePages((prev) => (prev[idx] ? prev : { ...prev, [idx]: true }));
+                    }
+                  }}
                   onError={() =>
                     setFailedPages((prev) => ({ ...prev, [idx]: (prev[idx] ?? 0) + 1 }))
                   }
@@ -890,6 +965,29 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
       {!hudVisible && settings?.showPageNumberOverlay && pages.length > 0 && (
         <div className="reader-page-pill">{pageLabel}</div>
       )}
+
+      {mode !== 'webtoon' &&
+        nextChapter &&
+        pages.length > 0 &&
+        pageIndex + displayedIndices.length >= pages.length && (
+          <button
+            className="btn btn-primary"
+            onClick={(e) => {
+              e.stopPropagation();
+              setCurrentChapter(nextChapter);
+            }}
+            style={{
+              position: 'fixed',
+              bottom: hudVisible ? 84 : 26,
+              right: 26,
+              zIndex: 45,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+            }}
+          >
+            Continue to Ch. {nextChapter.chapter ?? nextChapter.title}
+            <ChevronRight size={15} />
+          </button>
+        )}
 
       {/* Bottom HUD */}
       {!loading && !error && pages.length > 0 && (

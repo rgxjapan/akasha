@@ -2618,6 +2618,100 @@ pub async fn import_follow_list_content(
     result
 }
 
+async fn probe_source(http: &Client, id: &str, name: &str, url: &str) -> crate::models::OnlineSourceHealth {
+    let started = std::time::Instant::now();
+    let req = http
+        .get(url)
+        .timeout(Duration::from_secs(5))
+        .header(reqwest::header::USER_AGENT, BROWSER_USER_AGENT);
+    match req.send().await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let ok = resp.status().is_success() || status == 403 || status == 405;
+            crate::models::OnlineSourceHealth {
+                id: id.to_string(),
+                name: name.to_string(),
+                ok,
+                status_code: Some(status),
+                latency_ms: started.elapsed().as_millis() as u64,
+                error: if ok { None } else { Some(format!("HTTP {status}")) },
+            }
+        }
+        Err(e) => crate::models::OnlineSourceHealth {
+            id: id.to_string(),
+            name: name.to_string(),
+            ok: false,
+            status_code: None,
+            latency_ms: started.elapsed().as_millis() as u64,
+            error: Some(e.to_string()),
+        },
+    }
+}
+
+pub async fn check_sources_health(http: &Client) -> Vec<crate::models::OnlineSourceHealth> {
+    let (al, md, ck, wc, mp, nh) = tokio::join!(
+        probe_source(http, "anilist", "AniList", "https://graphql.anilist.co"),
+        probe_source(http, "mangadex", "MangaDex", "https://api.mangadex.org/ping"),
+        probe_source(http, "comick", "ComicK", "https://api.comick.fun/top?limit=1"),
+        probe_source(http, "weebcentral", "WeebCentral", "https://weebcentral.com/"),
+        probe_source(http, "mangapill", "MangaPill", "https://mangapill.com/"),
+        probe_source(http, "nhentai", "nhentai", "https://nhentai.net/api/v2/galleries/search?query=naruto&page=1"),
+    );
+    vec![al, md, ck, wc, mp, nh]
+}
+
+pub async fn check_follow_updates(
+    http: &Client,
+    db: &crate::db::AkashaDb,
+    include_nsfw: bool,
+) -> Vec<crate::models::OnlineFollowUpdateItem> {
+    let favorites: Vec<OnlineFavorite> = db
+        .get_online_favorites()
+        .into_iter()
+        .filter(|f| include_nsfw || !f.is_nsfw)
+        .take(30)
+        .collect();
+
+    let mut updates = Vec::new();
+    for chunk in favorites.chunks(4) {
+        let mut set = tokio::task::JoinSet::new();
+        for fav in chunk {
+            let client = http.clone();
+            let item = fav.item.clone();
+            let key = fav.item_key.clone();
+            set.spawn(async move {
+                let detail = fetch_online_manga_detail(&client, item.clone(), include_nsfw).await;
+                (key, item, detail.chapters)
+            });
+        }
+        while let Some(joined) = set.join_next().await {
+            let Ok((key, item, chapters)) = joined else { continue };
+            let count = chapters.len();
+            if count == 0 {
+                continue;
+            }
+            let latest = chapters.last();
+            let latest_ch = latest.and_then(|c| c.chapter.clone());
+            let latest_title = latest.map(|c| c.title.clone()).unwrap_or_default();
+            if let Some((prev_count, _)) = db.get_online_follow_state(&key) {
+                if count > prev_count {
+                    updates.push(crate::models::OnlineFollowUpdateItem {
+                        item_key: key.clone(),
+                        item,
+                        latest_chapter: latest_ch.clone(),
+                        latest_title,
+                        chapter_count: count,
+                        previous_count: prev_count,
+                        new_chapters: count - prev_count,
+                    });
+                }
+            }
+            db.upsert_online_follow_state(&key, count, latest_ch.as_deref());
+        }
+    }
+    updates
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

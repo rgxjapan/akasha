@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Globe, HardDrive, Heart, Loader2, ShieldOff, Star } from 'lucide-react';
+import { Activity, Globe, HardDrive, Heart, Loader2, ShieldOff, Star } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import { titleGradient } from '@/lib/api';
 import { EmptyState } from '@/components/EmptyState';
-import type { OnlineFeedSort, OnlineMangaItem, OnlineSource } from '@/lib/types';
+import type { OnlineFeedSort, OnlineMangaItem, OnlineSource, OnlineSourceHealth } from '@/lib/types';
 
 let lastAutoOpenedNhCode = '';
 
@@ -31,7 +31,22 @@ export function OnlineLibraryView() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [debouncedQuery, setDebouncedQuery] = useState(searchQuery.trim());
   const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
+  const [sourceHealth, setSourceHealth] = useState<OnlineSourceHealth[] | null>(null);
+  const [checkingHealth, setCheckingHealth] = useState(false);
   const fetchSeqRef = useRef(0);
+
+  const checkHealth = useCallback(() => {
+    setCheckingHealth(true);
+    window.akasha
+      .checkOnlineSourcesHealth()
+      .then(setSourceHealth)
+      .catch(() => {})
+      .finally(() => setCheckingHealth(false));
+  }, []);
+
+  useEffect(() => {
+    checkHealth();
+  }, [checkHealth]);
 
   const includeNsfw = settings?.showOnlineNsfw ?? false;
   const onlineLang = settings?.onlineLanguage ?? 'prefer_en';
@@ -132,6 +147,26 @@ export function OnlineLibraryView() {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {sourceHealth && (
+            <button
+              className="btn btn-subtle btn-sm"
+              onClick={checkHealth}
+              disabled={checkingHealth}
+              title={sourceHealth
+                .map((s) => `${s.name}: ${s.ok ? `OK (${s.latencyMs}ms)` : s.error || 'Down'}`)
+                .join('\n')}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            >
+              <Activity
+                size={13}
+                color={sourceHealth.every((s) => s.ok) ? '#10B981' : '#F59E0B'}
+                className={checkingHealth ? 'spin' : ''}
+              />
+              <span>
+                {sourceHealth.filter((s) => s.ok).length}/{sourceHealth.length} Sources Online
+              </span>
+            </button>
+          )}
           <button
             className={`btn btn-sm ${includeNsfw ? 'btn-danger' : 'btn-subtle'}`}
             onClick={toggleOnlineNsfw}

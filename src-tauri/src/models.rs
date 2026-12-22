@@ -38,6 +38,8 @@ pub struct Series {
     pub chapters_checked: bool,
     pub reading_direction: Option<String>,
     pub reading_mode: Option<String>,
+    #[serde(default)]
+    pub fit_mode: Option<String>,
     pub added_at: i64,
     pub updated_at: i64,
     pub last_read_at: Option<i64>,
@@ -165,6 +167,10 @@ pub struct AppSettings {
     pub auto_detect_nsfw: bool,
     pub auto_fetch_metadata: bool,
     pub onboarding_completed: bool,
+    #[serde(default)]
+    pub gdrive_sync_interval_min: i64,
+    #[serde(default)]
+    pub check_online_updates_on_startup: bool,
 }
 
 impl Default for AppSettings {
@@ -204,6 +210,8 @@ impl Default for AppSettings {
             auto_detect_nsfw: true,
             auto_fetch_metadata: true,
             onboarding_completed: false,
+            gdrive_sync_interval_min: 0,
+            check_online_updates_on_startup: false,
         }
     }
 }
@@ -271,6 +279,8 @@ pub struct SeriesMetadataUpdate {
     pub reading_direction: Option<Option<String>>,
     #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub reading_mode: Option<Option<String>>,
+    #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
+    pub fit_mode: Option<Option<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -557,4 +567,36 @@ pub struct OnlineFollowImportResult {
 pub struct OnlineFollowExportResult {
     pub path: String,
     pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CacheBreakdown {
+    pub covers_bytes: u64,
+    pub thumbs_bytes: u64,
+    pub gdrive_bytes: u64,
+    pub total_bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineSourceHealth {
+    pub id: String,
+    pub name: String,
+    pub ok: bool,
+    pub status_code: Option<u16>,
+    pub latency_ms: u64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineFollowUpdateItem {
+    pub item_key: String,
+    pub item: OnlineMangaItem,
+    pub latest_chapter: Option<String>,
+    pub latest_title: String,
+    pub chapter_count: usize,
+    pub previous_count: usize,
+    pub new_chapters: usize,
 }

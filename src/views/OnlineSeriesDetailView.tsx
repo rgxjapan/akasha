@@ -12,6 +12,7 @@ import {
   Star,
 } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
+import { useDownloadQueue } from '@/context/DownloadQueueContext';
 import { titleGradient } from '@/lib/api';
 import type { OnlineChapter, OnlineMangaDetail, OnlineMangaItem } from '@/lib/types';
 
@@ -28,6 +29,7 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
     refreshAll,
     toast,
   } = useApp();
+  const { tasks: queueTasks, enqueueChapters } = useDownloadQueue();
 
   const [loading, setLoading] = useState(true);
   const [detail, setDetail] = useState<OnlineMangaDetail | null>(null);
@@ -400,6 +402,48 @@ export function OnlineSeriesDetailView({ initialItem }: { initialItem: OnlineMan
                 </option>
               ))}
             </select>
+          )}
+          {filteredChapters.length > 0 && (
+            <>
+              <button
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const doneSet = new Set(
+                    queueTasks.filter((t) => t.status === 'done').map((t) => t.chapter.id)
+                  );
+                  const pending = filteredChapters
+                    .filter((c) => !downloaded[c.id] && !doneSet.has(c.id))
+                    .slice(0, 10);
+                  if (pending.length === 0) {
+                    toast('Next 10 chapters are already downloaded', 'info');
+                    return;
+                  }
+                  enqueueChapters(item, pending, chapterSources);
+                }}
+                title="Queue the next 10 undownloaded chapters as CBZ"
+              >
+                <Download size={13} /> Download Next 10
+              </button>
+              <button
+                className="btn btn-subtle btn-sm"
+                onClick={() => {
+                  const doneSet = new Set(
+                    queueTasks.filter((t) => t.status === 'done').map((t) => t.chapter.id)
+                  );
+                  const pending = filteredChapters.filter(
+                    (c) => !downloaded[c.id] && !doneSet.has(c.id)
+                  );
+                  if (pending.length === 0) {
+                    toast('All chapters are already downloaded', 'info');
+                    return;
+                  }
+                  enqueueChapters(item, pending, chapterSources);
+                }}
+                title="Queue all undownloaded chapters as CBZ"
+              >
+                <Download size={13} /> Download All ({filteredChapters.length})
+              </button>
+            </>
           )}
           {filteredChapters.length > 1 && (
             <button className="btn btn-subtle btn-sm" onClick={() => setSortAsc((v) => !v)}>

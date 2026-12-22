@@ -118,6 +118,21 @@ impl CacheManager {
         let _ = fs::create_dir_all(&self.covers_dir);
     }
 
+    pub fn clear_scope(&self, scope: &str) {
+        match scope {
+            "covers" => self.clear_covers(),
+            "thumbs" => {
+                let _ = fs::remove_dir_all(&self.thumbs_dir);
+                let _ = fs::create_dir_all(&self.thumbs_dir);
+            }
+            "gdrive" => {
+                let _ = fs::remove_dir_all(&self.gdrive_dir);
+                let _ = fs::create_dir_all(&self.gdrive_dir);
+            }
+            _ => self.clear_all(),
+        }
+    }
+
     pub fn clear_all(&self) {
         let _ = fs::remove_dir_all(&self.root);
         let _ = fs::create_dir_all(&self.covers_dir);
@@ -125,14 +140,31 @@ impl CacheManager {
         let _ = fs::create_dir_all(&self.gdrive_dir);
     }
 
-    pub fn size_bytes(&self) -> u64 {
-        WalkDir::new(&self.root)
+    pub fn dir_size_bytes(path: &Path) -> u64 {
+        WalkDir::new(path)
             .into_iter()
             .flatten()
             .filter(|e| e.file_type().is_file())
             .filter_map(|e| e.metadata().ok())
             .map(|m| m.len())
             .sum()
+    }
+
+    pub fn breakdown(&self) -> crate::models::CacheBreakdown {
+        let covers_bytes = Self::dir_size_bytes(&self.covers_dir);
+        let thumbs_bytes = Self::dir_size_bytes(&self.thumbs_dir);
+        let gdrive_bytes = Self::dir_size_bytes(&self.gdrive_dir);
+        let total_bytes = Self::dir_size_bytes(&self.root);
+        crate::models::CacheBreakdown {
+            covers_bytes,
+            thumbs_bytes,
+            gdrive_bytes,
+            total_bytes,
+        }
+    }
+
+    pub fn size_bytes(&self) -> u64 {
+        Self::dir_size_bytes(&self.root)
     }
 }
 

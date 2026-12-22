@@ -178,11 +178,16 @@ export function initAkashaBridge(): void {
     // Maintenance & Stats
     getStats: () => invoke('stats_get'),
     clearCache: () => invoke('cache_clear'),
+    getCacheBreakdown: () => invoke('cache_get_breakdown'),
+    clearCacheScope: (scope) => invoke('cache_clear_scope', { scope }),
     rebuildCovers: () => invoke('cache_rebuild_covers'),
     coverExists: (filePath) => invoke('series_cover_exists', { filePath }),
 
     // Online
     getOnlineGenres: () => invoke('online_get_genres'),
+    checkOnlineSourcesHealth: () => invoke('online_check_sources_health'),
+    checkOnlineFollowUpdates: (includeNsfw = false) =>
+      invoke('online_check_follow_updates', { includeNsfw }),
     browseOnline: (params) => invoke('online_browse', { params }),
     getOnlineMangaDetail: (item, includeNsfw = false) =>
       invoke('online_detail', { item, includeNsfw }),

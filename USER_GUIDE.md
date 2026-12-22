@@ -1,4 +1,4 @@
-# Akasha User Guide (v6.3)
+# Akasha User Guide (v6.4)
 
 Welcome to **Akasha**, a native Windows 10/11 manga & comic library and reader powered by Rust and Tauri v2.
 
@@ -6,7 +6,7 @@ Welcome to **Akasha**, a native Windows 10/11 manga & comic library and reader p
 
 ## 1. Installation & First Launch
 
-- Download and run `Akasha_6.3.0_x64-setup.exe` from the [GitHub Releases](https://github.com/rgxjapan/akasha/releases) page.
+- Download and run `Akasha_6.4.0_x64-setup.exe` from the [GitHub Releases](https://github.com/rgxjapan/akasha/releases) page.
 - Future updates can be installed directly inside Akasha via the startup update popup or **Settings → About Akasha → Check for Updates**.
 - Akasha starts with a clean library. Add your manga folders via **Add Library** (or the `+` folder icon in the title bar), or drag and drop folders/archives directly into the window.
 
@@ -31,9 +31,9 @@ Right-click any series card to open its context menu:
 - **Delete from Local Library**: Permanently deletes the series from the database and removes its folder/archive from disk (with confirmation).
 
 ### External Google Drive Libraries (Read-Only)
-- Go to **Settings → Library Folders → Add External Library**.
+- Go to **Settings → Library & Drive → Add External Library**.
 - Paste a Google Drive folder link shared with **"Anyone with the link – Viewer"** (and an optional library name).
-- Akasha scans series, chapters, and pages into your local library, streams images on demand when reading, and caches them locally for fast subsequent reads. External libraries are strictly read-only.
+- Akasha scans series, chapters, and pages into your local library, streams images on demand when reading, and caches them locally for fast subsequent reads. Use **Sync Now** or set a **Google Drive Auto-Sync Interval** (`15m`–`6h`) to pick up newly uploaded chapters automatically. External libraries are strictly read-only.
 
 ---
 

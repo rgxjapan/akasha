@@ -40,6 +40,7 @@ export interface Series {
   chaptersChecked: boolean;
   readingDirection: ReadingDirection | null;
   readingMode: ReadingMode | null;
+  fitMode: FitMode | null;
   addedAt: number;
   updatedAt: number;
   lastReadAt: number | null;
@@ -150,6 +151,8 @@ export interface AppSettings {
   autoDetectNsfw: boolean;
   autoFetchMetadata: boolean;
   onboardingCompleted: boolean;
+  gdriveSyncIntervalMin: number;
+  checkOnlineUpdatesOnStartup: boolean;
 }
 
 export interface ScanProgress {
@@ -179,6 +182,33 @@ export interface SeriesMetadataUpdate {
   nsfwChecked?: boolean;
   readingDirection?: ReadingDirection | null;
   readingMode?: ReadingMode | null;
+  fitMode?: FitMode | null;
+}
+
+export interface CacheBreakdown {
+  coversBytes: number;
+  thumbsBytes: number;
+  gdriveBytes: number;
+  totalBytes: number;
+}
+
+export interface OnlineSourceHealth {
+  id: string;
+  name: string;
+  ok: boolean;
+  statusCode: number | null;
+  latencyMs: number;
+  error: string | null;
+}
+
+export interface OnlineFollowUpdateItem {
+  itemKey: string;
+  item: OnlineMangaItem;
+  latestChapter: string | null;
+  latestTitle: string;
+  chapterCount: number;
+  previousCount: number;
+  newChapters: number;
 }
 
 export interface LibraryStats {
@@ -470,9 +500,13 @@ export interface AkashaApi {
   toggleSeriesInCollection: (collectionId: number, seriesId: number) => Promise<boolean>;
   getStats: () => Promise<LibraryStats>;
   clearCache: () => Promise<void>;
+  getCacheBreakdown: () => Promise<CacheBreakdown>;
+  clearCacheScope: (scope: 'covers' | 'thumbs' | 'gdrive' | 'all') => Promise<CacheBreakdown>;
   rebuildCovers: () => Promise<void>;
   coverExists: (filePath: string | null) => Promise<boolean>;
   getOnlineGenres: () => Promise<string[]>;
+  checkOnlineSourcesHealth: () => Promise<OnlineSourceHealth[]>;
+  checkOnlineFollowUpdates: (includeNsfw?: boolean) => Promise<OnlineFollowUpdateItem[]>;
   browseOnline: (params: OnlineBrowseParams) => Promise<OnlineBrowseResult>;
   getOnlineMangaDetail: (item: OnlineMangaItem, includeNsfw?: boolean) => Promise<OnlineMangaDetail>;
   openOnlineChapter: (

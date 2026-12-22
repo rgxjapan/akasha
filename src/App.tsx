@@ -8,6 +8,7 @@ import { MetadataModal } from '@/components/MetadataModal';
 import { CollectionModal } from '@/components/CollectionModal';
 import { ShortcutsModal } from '@/components/ShortcutsModal';
 import { ToastContainer } from '@/components/ToastContainer';
+import { DownloadQueueDrawer } from '@/components/DownloadQueueDrawer';
 import { checkForAppUpdate, UpdateModal, type AppUpdate } from '@/components/UpdateModal';
 import { HomeView } from '@/views/HomeView';
 import { LibraryView } from '@/views/LibraryView';
@@ -211,6 +212,7 @@ export default function App() {
       <CollectionModal />
       <ShortcutsModal />
       <ToastContainer />
+      <DownloadQueueDrawer />
       {availableUpdate && (
         <UpdateModal
           update={availableUpdate}

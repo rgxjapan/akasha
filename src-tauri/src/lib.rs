@@ -21,9 +21,10 @@ use crate::metadata::{fetch_compound_gallery_parts, fetch_online_metadata, is_co
 use crate::models::*;
 use crate::nsfw::{detect_nsfw, NsfwCheckInput};
 use crate::online::{
-    browse_online, download_online_chapter_to_cbz, export_follow_list_csv, export_follow_list_mal_xml,
-    fetch_online_manga_detail, get_downloaded_online_chapter_ids, import_follow_list_content,
-    is_allowed_online_image_url, open_online_chapter_payload, ChapterRef, ANILIST_GENRES,
+    browse_online, check_follow_updates, check_sources_health, download_online_chapter_to_cbz,
+    export_follow_list_csv, export_follow_list_mal_xml, fetch_online_manga_detail,
+    get_downloaded_online_chapter_ids, import_follow_list_content, is_allowed_online_image_url,
+    open_online_chapter_payload, ChapterRef, ANILIST_GENRES,
 };
 use crate::scanner::{scan_all, scan_library};
 use crate::util::{akasha_url, BROWSER_USER_AGENT, USER_AGENT};
@@ -1140,6 +1141,22 @@ async fn cache_clear(state: State<'_, AppState>) -> CmdResult<()> {
 }
 
 #[tauri::command]
+async fn cache_get_breakdown(state: State<'_, AppState>) -> CmdResult<CacheBreakdown> {
+    let cache = state.cache.clone();
+    blocking(move || cache.breakdown()).await
+}
+
+#[tauri::command]
+async fn cache_clear_scope(state: State<'_, AppState>, scope: String) -> CmdResult<CacheBreakdown> {
+    let cache = state.cache.clone();
+    blocking(move || {
+        cache.clear_scope(&scope);
+        cache.breakdown()
+    })
+    .await
+}
+
+#[tauri::command]
 async fn cache_rebuild_covers(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     let (db, cache) = (Arc::clone(&state.db), state.cache.clone());
     let progress = scan_progress_emitter(&app);
@@ -1330,6 +1347,19 @@ fn online_history_save(state: State<'_, AppState>, input: OnlineHistoryInput) {
 #[tauri::command]
 fn online_history_remove(state: State<'_, AppState>, item_key: String) {
     state.db.remove_online_history(&item_key);
+}
+
+#[tauri::command]
+async fn online_check_sources_health(state: State<'_, AppState>) -> CmdResult<Vec<OnlineSourceHealth>> {
+    Ok(check_sources_health(&state.http).await)
+}
+
+#[tauri::command]
+async fn online_check_follow_updates(
+    state: State<'_, AppState>,
+    include_nsfw: bool,
+) -> CmdResult<Vec<OnlineFollowUpdateItem>> {
+    Ok(check_follow_updates(&state.http, &state.db, include_nsfw).await)
 }
 
 // ==================== "akasha" PROTOCOL (covers, pages, PDFs, proxied online images) ====================
@@ -1776,6 +1806,8 @@ pub fn run() {
             collections_toggle_series,
             stats_get,
             cache_clear,
+            cache_get_breakdown,
+            cache_clear_scope,
             cache_rebuild_covers,
             online_get_genres,
             online_browse,
@@ -1793,7 +1825,9 @@ pub fn run() {
             online_bookmarks_remove,
             online_history_list,
             online_history_save,
-            online_history_remove
+            online_history_remove,
+            online_check_sources_health,
+            online_check_follow_updates
         ])
         .run(tauri::generate_context!())
         .expect("error while running Akasha");

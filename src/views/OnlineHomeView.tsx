@@ -98,6 +98,9 @@ export function OnlineHomeView() {
     onlineHistory,
     onlineFavorites,
     onlineBookmarks,
+    onlineUpdates,
+    checkingOnlineUpdates,
+    checkOnlineFollowUpdates,
     onlineHomeFeeds,
     onlineHomeLoading,
     loadOnlineHomeFeeds,
@@ -263,7 +266,72 @@ export function OnlineHomeView() {
             <div className="stat-label">Online Bookmarks</div>
           </div>
         </button>
+        <button
+          className="stat-card"
+          style={{ textAlign: 'left' }}
+          disabled={checkingOnlineUpdates}
+          onClick={() => void checkOnlineFollowUpdates()}
+          title="Check followed online manga for newly released chapters"
+        >
+          <div className="stat-icon" style={{ background: 'rgba(139,92,246,0.14)', color: '#A78BFA' }}>
+            <RefreshCw size={18} className={checkingOnlineUpdates ? 'spin' : ''} />
+          </div>
+          <div>
+            <div className="stat-value">
+              {checkingOnlineUpdates ? '...' : onlineUpdates.length}
+            </div>
+            <div className="stat-label">
+              {checkingOnlineUpdates ? 'Checking...' : 'New Updates'}
+            </div>
+          </div>
+        </button>
       </div>
+
+      {/* New Chapters in Follows */}
+      {onlineUpdates.length > 0 && (
+        <section>
+          <div className="section-header">
+            <h2 className="section-title">New Chapters in Your Follows ({onlineUpdates.length})</h2>
+          </div>
+          <div className="series-grid size-medium">
+            {onlineUpdates.map((u) => (
+              <div
+                key={u.itemKey}
+                className="series-card"
+                onClick={() => openOnlineSeries(u.item)}
+                onContextMenu={(e) => openOnlineContextMenu(e, u.item)}
+              >
+                <div className="series-poster-wrap">
+                  {u.item.coverUrl ? (
+                    <img
+                      className="series-poster-img"
+                      src={u.item.coverUrl}
+                      alt={u.item.title}
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <div
+                      className="series-poster-fallback"
+                      style={{ background: titleGradient(u.item.title) }}
+                    >
+                      <span>{u.item.title}</span>
+                    </div>
+                  )}
+                  <div className="series-badges-top">
+                    <span className="badge badge-accent">+{u.newChapters} New</span>
+                    {u.latestChapter && <span className="badge badge-dark">Ch. {u.latestChapter}</span>}
+                  </div>
+                </div>
+                <div className="series-title">{u.item.title}</div>
+                <div className="series-sub">
+                  {u.latestChapter ? `Latest: Ch. ${u.latestChapter}` : u.latestTitle || `${u.chapterCount} chapters`}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Continue Reading Online */}
       {onlineHistory.length > 0 && (

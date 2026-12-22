@@ -145,6 +145,9 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         if (payload.series.readingDirection) setDirection(payload.series.readingDirection);
         else if (settings) setDirection(settings.defaultDirection);
 
+        if (payload.series.fitMode) setFitMode(payload.series.fitMode);
+        else if (settings) setFitMode(settings.defaultFitMode);
+
         let finalPages = payload.pages;
         if (payload.chapter.format === 'pdf') {
           const pdfDoc = await loadPdfDocument(payload.chapter.id);
@@ -246,6 +249,48 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
       alive = false;
     };
   }, [chapter, pages, pageIndex, settings?.preloadCount]);
+
+  // Persist per-series reader overrides (mode, direction, fitMode)
+  const initialPrefsSeriesRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!series) return;
+    if (initialPrefsSeriesRef.current !== series.id) {
+      initialPrefsSeriesRef.current = series.id;
+      return;
+    }
+    window.akasha
+      .updateSeriesMetadata(series.id, {
+        readingMode: mode,
+        readingDirection: direction,
+        fitMode,
+      })
+      .catch(() => {});
+  }, [series?.id, mode, direction, fitMode]);
+
+  // Preload next chapter's page list + first 3 pages when approaching the end
+  const prefetchedNextChapterRef = useRef<Set<number>>(new Set());
+  useEffect(() => {
+    if (!chapter || pages.length === 0) return;
+    const idx = chapters.findIndex((c) => c.id === chapter.id);
+    const upcoming = idx >= 0 && idx < chapters.length - 1 ? chapters[idx + 1] : null;
+    if (!upcoming || prefetchedNextChapterRef.current.has(upcoming.id)) return;
+    if (mode !== 'webtoon' && pageIndex < Math.max(0, pages.length - 4)) return;
+    prefetchedNextChapterRef.current.add(upcoming.id);
+    window.akasha
+      .openChapterReader(upcoming.id)
+      .then((payload) => {
+        if (!payload || payload.chapter.format === 'pdf') return;
+        for (const p of payload.pages.slice(0, 3)) {
+          if (p.url && !imgPreloadedRef.current.has(p.url)) {
+            imgPreloadedRef.current.add(p.url);
+            const img = new Image();
+            img.decoding = 'async';
+            img.src = p.url;
+          }
+        }
+      })
+      .catch(() => {});
+  }, [chapter, chapters, pages.length, pageIndex, mode]);
 
   // Save reading progress (debounced)
   const persistProgress = useCallback(
@@ -1074,6 +1119,29 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
       {!hudVisible && settings?.showPageNumberOverlay && pages.length > 0 && (
         <div className="reader-page-pill">{pageLabel}</div>
       )}
+
+      {mode !== 'webtoon' &&
+        nextChapter &&
+        pages.length > 0 &&
+        pageIndex + displayedIndices.length >= pages.length && (
+          <button
+            className="btn btn-primary"
+            onClick={(e) => {
+              e.stopPropagation();
+              setCurrentChapterId(nextChapter.id);
+            }}
+            style={{
+              position: 'fixed',
+              bottom: hudVisible ? 84 : 26,
+              right: 26,
+              zIndex: 45,
+              boxShadow: '0 8px 24px rgba(0,0,0,0.45)',
+            }}
+          >
+            Continue to {nextChapter.title}
+            <ChevronRight size={15} />
+          </button>
+        )}
 
       {/* Bottom HUD */}
       {pages.length > 0 && (

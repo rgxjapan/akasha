@@ -79,7 +79,7 @@ pub struct UpsertChapterInput<'a> {
 const SERIES_COLS: &str = "id, library_id, title, sort_title, path, author, artist, publisher, year,
     status, synopsis, genres_json, tags_json, rating, cover_path, custom_cover,
     is_favorite, is_nsfw, nsfw_checked, metadata_fetched, chapters_checked,
-    reading_direction, reading_mode, added_at, updated_at, last_read_at";
+    reading_direction, reading_mode, fit_mode, added_at, updated_at, last_read_at";
 
 const CHAPTER_COLS: &str = "id, series_id, title, number, volume, path, sub_key, page_start, page_end,
     format, page_count, file_size, sort_order, cover_path, current_page, scroll_progress,
@@ -120,9 +120,10 @@ fn map_series_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Series> {
         chapters_checked: r.get::<_, i64>(20)? != 0,
         reading_direction: non_empty(r.get(21)?),
         reading_mode: non_empty(r.get(22)?),
-        added_at: r.get(23)?,
-        updated_at: r.get(24)?,
-        last_read_at: r.get(25)?,
+        fit_mode: non_empty(r.get(23)?),
+        added_at: r.get(24)?,
+        updated_at: r.get(25)?,
+        last_read_at: r.get(26)?,
         chapter_count: 0,
         read_chapter_count: 0,
         total_pages: 0,
@@ -234,6 +235,7 @@ impl AkashaDb {
                 chapters_checked INTEGER NOT NULL DEFAULT 0,
                 reading_direction TEXT,
                 reading_mode TEXT,
+                fit_mode TEXT,
                 added_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 last_read_at INTEGER,
@@ -325,6 +327,12 @@ impl AkashaDb {
                 chapters_json TEXT NOT NULL DEFAULT '[]',
                 last_read_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS online_follow_state (
+                item_key TEXT PRIMARY KEY,
+                chapter_count INTEGER NOT NULL DEFAULT 0,
+                latest_chapter TEXT,
+                checked_at INTEGER NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_series_library ON series(library_id);
             CREATE INDEX IF NOT EXISTS idx_series_last_read ON series(last_read_at);
             CREATE INDEX IF NOT EXISTS idx_chapters_series ON chapters(series_id, sort_order);
@@ -341,6 +349,9 @@ impl AkashaDb {
                     "ALTER TABLE series ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0;"
                 ));
             }
+        }
+        if !series_cols.iter().any(|c| c == "fit_mode") {
+            let _ = conn.execute_batch("ALTER TABLE series ADD COLUMN fit_mode TEXT;");
         }
 
         let ch_cols = table_columns(&conn, "chapters");
@@ -906,6 +917,10 @@ impl AkashaDb {
         }
         if let Some(v) = &patch.reading_mode {
             sets.push("reading_mode = ?");
+            vals.push(opt_text(v));
+        }
+        if let Some(v) = &patch.fit_mode {
+            sets.push("fit_mode = ?");
             vals.push(opt_text(v));
         }
 
@@ -1556,6 +1571,30 @@ impl AkashaDb {
         )
         .map(|n| n > 0)
         .unwrap_or(false)
+    }
+
+    pub fn get_online_follow_state(&self, item_key: &str) -> Option<(usize, Option<String>)> {
+        let conn = self.conn.lock().ok()?;
+        conn.query_row(
+            "SELECT chapter_count, latest_chapter FROM online_follow_state WHERE item_key = ?1",
+            params![item_key],
+            |r| Ok((r.get::<_, i64>(0)?.max(0) as usize, r.get(1)?)),
+        )
+        .optional()
+        .unwrap_or(None)
+    }
+
+    pub fn upsert_online_follow_state(&self, item_key: &str, chapter_count: usize, latest_chapter: Option<&str>) {
+        let Ok(conn) = self.conn.lock() else { return };
+        let _ = conn.execute(
+            "INSERT INTO online_follow_state (item_key, chapter_count, latest_chapter, checked_at)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(item_key) DO UPDATE SET
+               chapter_count = excluded.chapter_count,
+               latest_chapter = excluded.latest_chapter,
+               checked_at = excluded.checked_at",
+            params![item_key, chapter_count as i64, latest_chapter, now_ms()],
+        );
     }
 
     fn query_online_bookmarks(conn: &Connection) -> Vec<OnlineBookmark> {

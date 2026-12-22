@@ -17,6 +17,7 @@ import type {
   OnlineBookmark,
   OnlineChapter,
   OnlineFavorite,
+  OnlineFollowUpdateItem,
   OnlineHistoryEntry,
   OnlineMangaItem,
   OnlineNavRoute,
@@ -77,6 +78,9 @@ interface AppContextValue {
   onlineFavorites: OnlineFavorite[];
   onlineBookmarks: OnlineBookmark[];
   onlineHistory: OnlineHistoryEntry[];
+  onlineUpdates: OnlineFollowUpdateItem[];
+  checkingOnlineUpdates: boolean;
+  checkOnlineFollowUpdates: () => Promise<void>;
   isOnlineFavorite: (itemKey: string) => boolean;
   toggleOnlineFavorite: (item: OnlineMangaItem) => Promise<void>;
   refreshOnlineFavorites: () => Promise<void>;
@@ -193,6 +197,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [onlineFavoritesRaw, setOnlineFavoritesRaw] = useState<OnlineFavorite[]>([]);
   const [onlineBookmarksRaw, setOnlineBookmarksRaw] = useState<OnlineBookmark[]>([]);
   const [onlineHistoryRaw, setOnlineHistoryRaw] = useState<OnlineHistoryEntry[]>([]);
+  const [onlineUpdates, setOnlineUpdates] = useState<OnlineFollowUpdateItem[]>([]);
+  const [checkingOnlineUpdates, setCheckingOnlineUpdates] = useState(false);
   const [onlineHomeFeeds, setOnlineHomeFeeds] = useState<{
     trending: OnlineMangaItem[];
     popular: OnlineMangaItem[];
@@ -838,6 +844,54 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setOnlineFavoritesRaw(list);
   }, []);
 
+  const checkOnlineFollowUpdates = useCallback(async () => {
+    if (checkingOnlineUpdates) return;
+    setCheckingOnlineUpdates(true);
+    try {
+      const updates = await window.akasha.checkOnlineFollowUpdates(showOnlineNsfw);
+      setOnlineUpdates(updates);
+      if (updates.length > 0) {
+        toast(`Found new chapters for ${updates.length} followed series`, 'success');
+      } else {
+        toast('All followed series are up to date', 'info');
+      }
+    } catch {
+      toast('Could not check for new chapters', 'error');
+    } finally {
+      setCheckingOnlineUpdates(false);
+    }
+  }, [checkingOnlineUpdates, showOnlineNsfw, toast]);
+
+  const startupUpdatesCheckedRef = useRef(false);
+  useEffect(() => {
+    if (!ready || !settings?.checkOnlineUpdatesOnStartup || startupUpdatesCheckedRef.current) return;
+    if (onlineFavoritesRaw.length === 0) return;
+    startupUpdatesCheckedRef.current = true;
+    window.akasha
+      .checkOnlineFollowUpdates(settings.showOnlineNsfw)
+      .then((updates) => {
+        if (updates.length > 0) setOnlineUpdates(updates);
+      })
+      .catch(() => {});
+  }, [ready, settings?.checkOnlineUpdatesOnStartup, settings?.showOnlineNsfw, onlineFavoritesRaw.length]);
+
+  // Background Google Drive auto-sync interval
+  useEffect(() => {
+    const mins = settings?.gdriveSyncIntervalMin ?? 0;
+    if (!ready || mins <= 0) return;
+    const gdriveLibs = libraries.filter((l) => l.path.startsWith('gdrive://'));
+    if (gdriveLibs.length === 0) return;
+    const timer = setInterval(() => {
+      void (async () => {
+        for (const lib of gdriveLibs) {
+          await window.akasha.scanLibrary(lib.id, false).catch(() => {});
+        }
+        await refreshAll();
+      })();
+    }, mins * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [ready, settings?.gdriveSyncIntervalMin, libraries, refreshAll]);
+
   const toggleOnlineFavorite = useCallback(
     async (item: OnlineMangaItem) => {
       const added = await window.akasha.toggleOnlineFavorite(item);
@@ -1339,6 +1393,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         onlineFavorites,
         onlineBookmarks,
         onlineHistory,
+        onlineUpdates,
+        checkingOnlineUpdates,
+        checkOnlineFollowUpdates,
         isOnlineFavorite,
         toggleOnlineFavorite,
         refreshOnlineFavorites,
