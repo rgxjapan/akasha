@@ -1,6 +1,6 @@
-# Akasha User Guide (v6.4)
+# Akasha User Guide (v6.4 · Windows 10 Edition)
 
-Welcome to **Akasha**, a native Windows 10/11 manga & comic library and reader powered by Rust and Tauri v2.
+Welcome to **Akasha**, a native Windows 10 manga & comic library and reader powered by Rust and Tauri v2.
 
 ---
 

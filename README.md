@@ -4,9 +4,9 @@
 
 # Akasha
 
-**A Windows 10/11 manga & comic library and reader — native Rust (Tauri v2) core with local + multi-source online reading.**
+**A Windows 10 manga & comic library and reader — native Rust (Tauri v2) core with local + multi-source online reading.**
 
-Version 6.4 · formerly known as Tankō
+Version 6.4 (Windows 10 Edition) · formerly known as Tankō
 
 </div>
 

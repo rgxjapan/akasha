@@ -224,7 +224,7 @@ export function SettingsView() {
             <div className="settings-card">
               <div>
                 <div className="settings-card-title">Theme</div>
-                <div className="settings-card-desc">Follow Windows 11 system theme or choose light/dark mode</div>
+                <div className="settings-card-desc">Follow Windows 10 system theme or choose light/dark mode</div>
               </div>
               <select
                 className="select"
@@ -241,7 +241,7 @@ export function SettingsView() {
             <div className="settings-card">
               <div>
                 <div className="settings-card-title">Use Windows Accent Color</div>
-                <div className="settings-card-desc">Automatically sync highlights with your Windows 11 accent color</div>
+                <div className="settings-card-desc">Automatically sync highlights with your Windows 10 accent color</div>
               </div>
               <button
                 className={`toggle ${settings.useSystemAccent ? 'on' : ''}`}
@@ -1021,10 +1021,10 @@ export function SettingsView() {
               <img src={appIcon} alt="Akasha" style={{ width: 52, height: 52, borderRadius: 12, flexShrink: 0 }} />
               <div style={{ minWidth: 0 }}>
                 <div className="settings-card-title" style={{ fontSize: 15.5, fontWeight: 700 }}>
-                  Akasha v{systemInfo?.appVersion ?? '6.4.0'}
+                  Akasha v{systemInfo?.appVersion ?? '6.4.0'} (Windows 10 Edition)
                 </div>
                 <div className="settings-card-desc" style={{ marginTop: 2 }}>
-                  Windows 11 manga & comic library and reader · Local archives (IMG, CBZ/ZIP, CBR/RAR, CB7/7Z, PDF), Google Drive shares & Online discovery (AniList, MangaDex, ComicK, WeebCentral, MangaPill, nhentai)
+                  Windows 10 manga & comic library and reader · Local archives (IMG, CBZ/ZIP, CBR/RAR, CB7/7Z, PDF), Google Drive shares & Online discovery (AniList, MangaDex, ComicK, WeebCentral, MangaPill, nhentai)
                 </div>
                 <div
                   style={{

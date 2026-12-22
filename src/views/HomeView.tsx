@@ -58,7 +58,7 @@ export function HomeView() {
         <EmptyState
           icon={<BookOpen size={30} />}
           title="Welcome to Akasha"
-          description="Your clean, native Windows 11 manga & comic library. Add a local folder containing image chapters, CBZ, CBR, CB7, or PDF files to get started."
+          description="Your clean, native Windows 10 manga & comic library. Add a local folder containing image chapters, CBZ, CBR, CB7, or PDF files to get started."
           action={
             <div style={{ display: 'flex', gap: 10 }}>
               <button className="btn btn-primary btn-lg" onClick={addLibraryFolder}>
