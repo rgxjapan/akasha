@@ -1,11 +1,9 @@
-import { ArrowLeft, Eye, EyeOff, FolderPlus, Globe, HardDrive, Loader2, Menu, Moon, RefreshCw, Search, Sun, X } from 'lucide-react';
+import { Eye, EyeOff, FolderPlus, Globe, HardDrive, Loader2, Menu, Moon, RefreshCw, Search, Sun, X } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import appIcon from '../../resources/icon.png';
 
 export function TitleBar() {
   const {
-    canGoBack,
-    goBack,
     toggleSidebar,
     searchQuery,
     setSearchQuery,
@@ -37,15 +35,6 @@ export function TitleBar() {
   return (
     <header className="app-titlebar">
       <div className="app-titlebar-no-drag" style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-        <button
-          className="icon-btn icon-btn-sm"
-          onClick={goBack}
-          disabled={!canGoBack}
-          title="Back (Alt+Left)"
-          aria-label="Back"
-        >
-          <ArrowLeft size={16} />
-        </button>
         <button
           className="icon-btn icon-btn-sm"
           onClick={toggleSidebar}
