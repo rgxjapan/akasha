@@ -2517,10 +2517,9 @@ img {
 .app-titlebar > div:first-child > button:first-child {
   width: 34px;
   height: 34px;
-  margin-left: -8px;
 }
 
-.app-titlebar > div:first-child > button:first-child:not(:disabled):hover {
+.app-titlebar > div:first-child > button:first-child:hover {
   background: var(--accent);
   color: #ffffff;
 }
@@ -2646,4 +2645,409 @@ img {
 
 .series-card:hover .series-poster-img {
   transform: scale(1.03);
+}
+
+/* 8. Windows 10 Settings Home Hub, On/Off Toggle Labels, Sliders, Wide Tiles & Reader Bar */
+.win10-settings-home {
+  padding: 34px 36px 48px;
+  max-width: 1060px;
+  margin: 0 auto;
+}
+
+.win10-settings-home-header {
+  text-align: center;
+  margin-bottom: 30px;
+}
+
+.win10-settings-home-title {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 300;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.win10-settings-home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px;
+}
+
+.win10-settings-home-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 18px 16px;
+  background: var(--bg-card);
+  border: 2px solid transparent;
+  outline: 1px solid var(--border-card);
+  text-align: left;
+  transition: border-color 110ms ease, background 110ms ease, transform 90ms ease;
+}
+
+.win10-settings-home-card:hover {
+  outline: none;
+  border-color: var(--accent);
+  background: var(--bg-surface-hover);
+}
+
+.win10-settings-home-card:active {
+  transform: scale(0.985);
+}
+
+.win10-settings-home-icon {
+  color: var(--accent);
+  flex-shrink: 0;
+  padding-top: 2px;
+}
+
+.win10-settings-home-label {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.win10-settings-home-desc {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.win10-settings-home-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  padding: 6px 8px;
+  margin: 0 0 10px -8px;
+}
+
+.win10-settings-home-btn:hover {
+  background: var(--bg-subtle-hover);
+  color: var(--text-primary);
+}
+
+/* Windows 10 "On / Off" text beside toggles */
+.toggle {
+  position: relative;
+  margin-left: 34px;
+}
+
+.toggle::before {
+  content: 'Off';
+  position: absolute;
+  left: -34px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+.toggle.on::before {
+  content: 'On';
+  color: var(--text-primary);
+}
+
+/* Windows 10 Rectangular Range Sliders */
+input[type='range'] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 3px;
+  background: var(--border-strong);
+  outline: none;
+}
+
+input[type='range']::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 8px;
+  height: 20px;
+  background: var(--accent);
+  border: none;
+  border-radius: 0 !important;
+  cursor: pointer;
+}
+
+input[type='range']::-webkit-slider-thumb:hover {
+  background: #ffffff;
+  outline: 2px solid var(--accent);
+}
+
+/* Wide 2x1 Start Menu Live Tile */
+.live-tile-wide {
+  grid-column: span 2;
+}
+
+@media (max-width: 640px) {
+  .live-tile-wide {
+    grid-column: span 1;
+  }
+}
+
+/* Start Menu Sidebar Section Headers */
+.sidebar-section-label {
+  padding: 8px 14px 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-tertiary);
+  white-space: nowrap;
+}
+
+.sidebar.collapsed .sidebar-section-label {
+  opacity: 0;
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Windows 10 Photos / Movies & TV Flat Reader HUD Bars */
+.reader-hud-top,
+.reader-hud-bottom {
+  background: #141414 !important;
+  backdrop-filter: none !important;
+  border-color: #2c2c2c !important;
+}
+
+/* 9. File Explorer List View, Start Menu A-Z Badges, Action Center Toasts, Dots & Checkboxes */
+.win10-explorer-list {
+  border: 1px solid var(--border-card);
+  background: var(--bg-content);
+}
+
+.win10-explorer-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 14px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-mica-sidebar);
+  border-bottom: 1px solid var(--border-card);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.win10-explorer-list .series-list-row {
+  border-radius: 0 !important;
+  border-bottom: 1px solid var(--border-subtle);
+  margin: 0 !important;
+}
+
+.win10-explorer-list .series-list-row:nth-child(even) {
+  background: rgba(255, 255, 255, 0.02);
+}
+
+[data-theme='light'] .win10-explorer-list .series-list-row:nth-child(even) {
+  background: rgba(0, 0, 0, 0.025);
+}
+
+.win10-explorer-list .series-list-row:hover {
+  background: rgba(var(--accent-rgb), 0.22) !important;
+}
+
+/* Windows 10 Action Center Toast Notifications */
+@keyframes win10ToastSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.toast-item.win10-action-toast {
+  background: #1f1f1f !important;
+  border: 2px solid var(--border-strong) !important;
+  border-left: 4px solid var(--accent) !important;
+  border-radius: 0 !important;
+  padding: 12px 14px !important;
+  min-width: 290px;
+  max-width: 360px;
+  align-items: flex-start !important;
+  gap: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65) !important;
+  animation: win10ToastSlideIn 180ms cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+[data-theme='light'] .toast-item.win10-action-toast {
+  background: #f2f2f2 !important;
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.2) !important;
+}
+
+.win10-toast-icon {
+  padding-top: 2px;
+  flex-shrink: 0;
+}
+
+.win10-toast-app {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-tertiary);
+  margin-bottom: 2px;
+}
+
+.win10-toast-msg {
+  font-size: 13px;
+  color: var(--text-primary);
+  line-height: 1.35;
+}
+
+/* Windows 8/10 Marching Dots Loader & Square Checkboxes & Focus Rings */
+@keyframes win10DotMarch {
+  0% { transform: translateX(-24px); opacity: 0; }
+  25%, 75% { opacity: 1; }
+  100% { transform: translateX(64px); opacity: 0; }
+}
+
+.win10-dots-loader {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 12px;
+  overflow: hidden;
+  padding: 0 28px;
+}
+
+.win10-dots-loader span {
+  width: 5px;
+  height: 5px;
+  background: var(--accent);
+  animation: win10DotMarch 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+.win10-dots-loader span:nth-child(2) { animation-delay: 0.14s; }
+.win10-dots-loader span:nth-child(3) { animation-delay: 0.28s; }
+.win10-dots-loader span:nth-child(4) { animation-delay: 0.42s; }
+.win10-dots-loader span:nth-child(5) { animation-delay: 0.56s; }
+
+input[type='checkbox'] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  border: 2px solid var(--border-strong);
+  background: transparent;
+  border-radius: 0 !important;
+  display: inline-grid;
+  place-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+input[type='checkbox']:hover {
+  border-color: var(--text-primary);
+}
+
+input[type='checkbox']:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+input[type='checkbox']:checked::after {
+  content: '';
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid #ffffff;
+  border-bottom: 2px solid #ffffff;
+  transform: rotate(-45deg) translate(1px, -1px);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent) !important;
+  outline-offset: 2px;
+}
+
+/* 10. Windows 8 / 10 Drill-In, Tile Cascade, Nav Bar Snap & Menu/Modal Reveals */
+@keyframes win10DrillIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes win10NavBarSnap {
+  from {
+    transform: scaleY(0.2);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes win10ContextDrop {
+  from {
+    opacity: 0;
+    transform: scaleY(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes win10ModalPop {
+  from {
+    opacity: 0;
+    transform: scale(0.96) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.view-container:has(.detail-hero) {
+  animation: win10DrillIn 200ms cubic-bezier(0.1, 0.9, 0.2, 1) both;
+}
+
+.series-grid .series-card:nth-child(1) { animation-delay: 16ms; }
+.series-grid .series-card:nth-child(2) { animation-delay: 32ms; }
+.series-grid .series-card:nth-child(3) { animation-delay: 48ms; }
+.series-grid .series-card:nth-child(4) { animation-delay: 64ms; }
+.series-grid .series-card:nth-child(5) { animation-delay: 80ms; }
+.series-grid .series-card:nth-child(6) { animation-delay: 96ms; }
+.series-grid .series-card:nth-child(7) { animation-delay: 112ms; }
+.series-grid .series-card:nth-child(8) { animation-delay: 128ms; }
+.series-grid .series-card:nth-child(9) { animation-delay: 144ms; }
+.series-grid .series-card:nth-child(10) { animation-delay: 160ms; }
+.series-grid .series-card:nth-child(11) { animation-delay: 176ms; }
+.series-grid .series-card:nth-child(12) { animation-delay: 192ms; }
+
+.sidebar-item.active::before,
+.win10-settings-nav-item.active::before {
+  transform-origin: center;
+  animation: win10NavBarSnap 140ms cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+.context-menu {
+  transform-origin: top center;
+  animation: win10ContextDrop 110ms cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+.modal-panel {
+  animation: win10ModalPop 160ms cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+.win10-settings-home {
+  animation: win10DrillIn 180ms cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+.win10-settings-content {
+  animation: viewFadeIn 180ms cubic-bezier(0.1, 0.9, 0.2, 1);
 }

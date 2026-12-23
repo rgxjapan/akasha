@@ -220,18 +220,34 @@ export function HomeView() {
             </div>
           </button>
           <button
-            className="stat-card"
+            className="stat-card live-tile-wide"
             style={{ textAlign: 'left' }}
-            onClick={() => setRoute('library')}
+            onClick={() => {
+              if (continueReading[0]?.resumeChapterId) {
+                openReader(continueReading[0].resumeChapterId, continueReading[0].resumePage);
+              } else {
+                setRoute('library');
+              }
+            }}
           >
             <div className="live-tile-inner">
               <div className="live-tile-face live-tile-front">
-                <div className="stat-icon">
-                  <Clock size={18} />
-                </div>
-                <div>
+                {continueReading[0]?.coverPath ? (
+                  <img
+                    src={coverUrl(continueReading[0].coverPath) ?? ''}
+                    alt=""
+                    style={{ width: 44, height: 64, objectFit: 'cover', flexShrink: 0, border: '1px solid rgba(255,255,255,0.28)' }}
+                  />
+                ) : (
+                  <div className="stat-icon">
+                    <Clock size={18} />
+                  </div>
+                )}
+                <div style={{ minWidth: 0 }}>
                   <div className="stat-value">{series.filter((s) => isSeriesInProgress(s)).length}</div>
-                  <div className="stat-label">In Progress</div>
+                  <div className="stat-label" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {continueReading[0] ? `Continue · ${continueReading[0].title}` : 'In Progress'}
+                  </div>
                 </div>
               </div>
               <div className="live-tile-face live-tile-back">
@@ -239,7 +255,9 @@ export function HomeView() {
                   {continueReading[0]?.title ?? 'No Active Reads'}
                 </div>
                 <div className="stat-label">
-                  {continueReading[0] ? `Resume · Page ${continueReading[0].resumePage + 1}` : 'Start reading a series'}
+                  {continueReading[0]
+                    ? `Resume · Page ${continueReading[0].resumePage + 1} (${continueReading[0].readChapterCount}/${continueReading[0].chapterCount} ch.)`
+                    : 'Start reading a series ›'}
                 </div>
               </div>
             </div>

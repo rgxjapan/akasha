@@ -9,6 +9,7 @@ import {
   FolderPlus,
   Globe,
   HardDrive,
+  Home,
   Info,
   Loader2,
   Palette,
@@ -37,13 +38,13 @@ const ACCENTS = ['#3B82F6', '#6366F1', '#8B5CF6', '#EC4899', '#F43F5E', '#F59E0B
 
 type SettingsTab = 'general' | 'library' | 'reader' | 'online' | 'storage' | 'about';
 
-const TABS: Array<{ id: SettingsTab; label: string; icon: typeof Palette }> = [
-  { id: 'general', label: 'General & Privacy', icon: Palette },
-  { id: 'library', label: 'Library & Drive', icon: FolderOpen },
-  { id: 'reader', label: 'Reader', icon: BookOpen },
-  { id: 'online', label: 'Online & Sources', icon: Globe },
-  { id: 'storage', label: 'Storage & Cache', icon: HardDrive },
-  { id: 'about', label: 'About', icon: Info },
+const TABS: Array<{ id: SettingsTab; label: string; desc: string; icon: typeof Palette }> = [
+  { id: 'general', label: 'General & Privacy', desc: 'Theme, accent color, startup mode, NSFW & panic key', icon: Palette },
+  { id: 'library', label: 'Library & Drive', desc: 'Folders, Google Drive shares, auto-sync & demo', icon: FolderOpen },
+  { id: 'reader', label: 'Reader', desc: 'Reading mode, direction, preload & auto-slide', icon: BookOpen },
+  { id: 'online', label: 'Online & Sources', desc: 'Language, follow import/export & source health', icon: Globe },
+  { id: 'storage', label: 'Storage & Cache', desc: 'Database size, covers, Drive cache & thumbnails', icon: HardDrive },
+  { id: 'about', label: 'About', desc: 'Version info, updates & GitHub repository', icon: Info },
 ];
 
 export function SettingsView() {
@@ -70,6 +71,7 @@ export function SettingsView() {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
+  const [settingsHome, setSettingsHome] = useState(true);
   const [importingFollows, setImportingFollows] = useState(false);
   const [exportingFollows, setExportingFollows] = useState<'csv' | 'xml' | null>(null);
   const [importSummary, setImportSummary] = useState<OnlineFollowImportResult | null>(null);
@@ -187,9 +189,46 @@ export function SettingsView() {
 
   return (
     <div className="view-container win10-settings-container" style={{ maxWidth: 1180 }}>
+      {settingsHome ? (
+        <div className="win10-settings-home">
+          <div className="win10-settings-home-header">
+            <h1 className="win10-settings-home-title">Akasha Settings</h1>
+          </div>
+          <div className="win10-settings-home-grid">
+            {TABS.map((tab) => {
+              const Icon = tab.icon;
+              return (
+                <button
+                  key={tab.id}
+                  className="win10-settings-home-card"
+                  onClick={() => {
+                    setActiveTab(tab.id);
+                    setSettingsHome(false);
+                  }}
+                >
+                  <div className="win10-settings-home-icon">
+                    <Icon size={26} />
+                  </div>
+                  <div className="win10-settings-home-meta">
+                    <div className="win10-settings-home-label">{tab.label}</div>
+                    <div className="win10-settings-home-desc">{tab.desc}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : (
       <div className="win10-settings-shell">
         <aside className="win10-settings-nav" aria-label="Settings categories">
           <div className="win10-settings-nav-header">
+            <button
+              className="win10-settings-home-btn"
+              onClick={() => setSettingsHome(true)}
+            >
+              <Home size={15} />
+              <span>Home</span>
+            </button>
             <h1 className="win10-settings-nav-title">Settings</h1>
           </div>
           <div className="win10-settings-nav-list">
@@ -1084,6 +1123,7 @@ export function SettingsView() {
       )}
         </div>
       </div>
+      )}
 
       {availableUpdate && (
         <UpdateModal

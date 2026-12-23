@@ -372,7 +372,13 @@ export function LibraryView() {
           ))}
         </div>
       ) : (
-        <div className="series-list">
+        <div className="series-list win10-explorer-list">
+          <div className="win10-explorer-header">
+            <span style={{ flex: 1 }}>Name</span>
+            <span style={{ width: 140 }}>Format</span>
+            <span style={{ width: 96, textAlign: 'right' }}>Progress</span>
+            <span style={{ width: 112, textAlign: 'right' }}>Actions</span>
+          </div>
           {filtered.map((s) => {
             const img = coverUrl(s.coverPath);
             const pct = getSeriesProgressPct(s);

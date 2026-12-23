@@ -247,15 +247,40 @@ export function OnlineHomeView() {
             </div>
           </div>
         </button>
-        <button className="stat-card" style={{ textAlign: 'left' }} onClick={() => setOnlineRoute('home')}>
+        <button
+          className="stat-card live-tile-wide"
+          style={{ textAlign: 'left' }}
+          onClick={() => {
+            if (latestRead) {
+              openOnlineReader(
+                latestRead.manga,
+                latestRead.chapter,
+                latestRead.chapters.length > 0 ? latestRead.chapters : [latestRead.chapter],
+                latestRead.pageIndex
+              );
+            } else {
+              setOnlineRoute('browse');
+            }
+          }}
+        >
           <div className="live-tile-inner">
             <div className="live-tile-face live-tile-front">
-              <div className="stat-icon">
-                <Clock size={18} />
-              </div>
-              <div>
+              {latestRead?.manga.coverUrl ? (
+                <img
+                  src={latestRead.manga.coverUrl}
+                  alt=""
+                  style={{ width: 44, height: 64, objectFit: 'cover', flexShrink: 0, border: '1px solid rgba(255,255,255,0.28)' }}
+                />
+              ) : (
+                <div className="stat-icon">
+                  <Clock size={18} />
+                </div>
+              )}
+              <div style={{ minWidth: 0 }}>
                 <div className="stat-value">{onlineHistory.length}</div>
-                <div className="stat-label">Continue Reading</div>
+                <div className="stat-label" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {latestRead ? `Continue · ${latestRead.manga.title}` : 'Continue Reading'}
+                </div>
               </div>
             </div>
             <div className="live-tile-face live-tile-back">

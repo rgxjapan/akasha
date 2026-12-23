@@ -77,6 +77,9 @@ export function Sidebar() {
 
   return (
     <aside className={`sidebar ${sidebarCollapsed ? 'collapsed' : ''}`}>
+      <div className="sidebar-section-label">
+        {appMode === 'online' ? 'Online' : 'Library'}
+      </div>
       <nav className="sidebar-nav" aria-label="Main navigation">
         {appMode === 'online'
           ? onlineNavItems.map((item) => {
@@ -112,6 +115,7 @@ export function Sidebar() {
       </nav>
 
       <div className="sidebar-divider" />
+      <div className="sidebar-section-label">System</div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         <button
