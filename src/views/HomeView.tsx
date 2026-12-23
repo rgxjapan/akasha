@@ -195,7 +195,7 @@ export function HomeView() {
         </div>
       </section>
 
-      {/* Compact Stats Strip */}
+      {/* Compact Stats Strip (2-Sided Windows 10/8 Live Tiles) */}
       {stats && (
         <div className="stats-strip">
           <button
@@ -203,13 +203,19 @@ export function HomeView() {
             style={{ textAlign: 'left' }}
             onClick={() => setRoute('library')}
           >
-            <div className="stat-icon">
-              <BookOpen size={18} />
-            </div>
-            <div>
-              <div className="stat-value">{series.length}</div>
-              <div className="stat-label">
-                Series · {series.reduce((sum, s) => sum + s.chapterCount, 0)} ch.
+            <div className="live-tile-inner">
+              <div className="live-tile-face live-tile-front">
+                <div className="stat-icon">
+                  <BookOpen size={18} />
+                </div>
+                <div>
+                  <div className="stat-value">{series.length}</div>
+                  <div className="stat-label">Series</div>
+                </div>
+              </div>
+              <div className="live-tile-face live-tile-back">
+                <div className="stat-value">{series.reduce((sum, s) => sum + s.chapterCount, 0)}</div>
+                <div className="stat-label">Total Chapters · Open Library ›</div>
               </div>
             </div>
           </button>
@@ -218,12 +224,24 @@ export function HomeView() {
             style={{ textAlign: 'left' }}
             onClick={() => setRoute('library')}
           >
-            <div className="stat-icon" style={{ background: 'rgba(245,158,11,0.14)', color: '#F59E0B' }}>
-              <Clock size={18} />
-            </div>
-            <div>
-              <div className="stat-value">{series.filter((s) => isSeriesInProgress(s)).length}</div>
-              <div className="stat-label">In Progress</div>
+            <div className="live-tile-inner">
+              <div className="live-tile-face live-tile-front">
+                <div className="stat-icon">
+                  <Clock size={18} />
+                </div>
+                <div>
+                  <div className="stat-value">{series.filter((s) => isSeriesInProgress(s)).length}</div>
+                  <div className="stat-label">In Progress</div>
+                </div>
+              </div>
+              <div className="live-tile-face live-tile-back">
+                <div className="live-tile-back-title">
+                  {continueReading[0]?.title ?? 'No Active Reads'}
+                </div>
+                <div className="stat-label">
+                  {continueReading[0] ? `Resume · Page ${continueReading[0].resumePage + 1}` : 'Start reading a series'}
+                </div>
+              </div>
             </div>
           </button>
           <button
@@ -231,12 +249,20 @@ export function HomeView() {
             style={{ textAlign: 'left' }}
             onClick={() => setRoute('favorites')}
           >
-            <div className="stat-icon" style={{ background: 'rgba(244,63,94,0.14)', color: '#FB7185' }}>
-              <Heart size={18} />
-            </div>
-            <div>
-              <div className="stat-value">{series.filter((s) => s.isFavorite).length}</div>
-              <div className="stat-label">Favorites</div>
+            <div className="live-tile-inner">
+              <div className="live-tile-face live-tile-front">
+                <div className="stat-icon">
+                  <Heart size={18} />
+                </div>
+                <div>
+                  <div className="stat-value">{series.filter((s) => s.isFavorite).length}</div>
+                  <div className="stat-label">Favorites</div>
+                </div>
+              </div>
+              <div className="live-tile-face live-tile-back">
+                <div className="live-tile-back-title">Pinned Collection</div>
+                <div className="stat-label">View your favorite series ›</div>
+              </div>
             </div>
           </button>
           <button
@@ -244,13 +270,22 @@ export function HomeView() {
             style={{ textAlign: 'left' }}
             onClick={() => setRoute('bookmarks')}
           >
-            <div className="stat-icon" style={{ background: 'rgba(16,185,129,0.14)', color: '#10B981' }}>
-              <Bookmark size={18} />
-            </div>
-            <div>
-              <div className="stat-value">{bookmarks.length}</div>
-              <div className="stat-label">
-                Bookmarks · {series.filter((s) => isSeriesCompleted(s)).length} <CheckCircle2 size={10} style={{ verticalAlign: 'middle' }} />
+            <div className="live-tile-inner">
+              <div className="live-tile-face live-tile-front">
+                <div className="stat-icon">
+                  <Bookmark size={18} />
+                </div>
+                <div>
+                  <div className="stat-value">{bookmarks.length}</div>
+                  <div className="stat-label">Bookmarks</div>
+                </div>
+              </div>
+              <div className="live-tile-face live-tile-back">
+                <div className="stat-value">
+                  {series.filter((s) => isSeriesCompleted(s)).length}{' '}
+                  <CheckCircle2 size={16} style={{ verticalAlign: 'middle' }} />
+                </div>
+                <div className="stat-label">Completed Series</div>
               </div>
             </div>
           </button>

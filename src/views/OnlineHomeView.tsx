@@ -228,42 +228,78 @@ export function OnlineHomeView() {
         </section>
       )}
 
-      {/* Online Stats Strip */}
+      {/* Online Stats Strip (2-Sided Windows 10/8 Live Tiles) */}
       <div className="stats-strip">
         <button className="stat-card" style={{ textAlign: 'left' }} onClick={() => setOnlineRoute('browse')}>
-          <div className="stat-icon">
-            <Compass size={18} />
-          </div>
-          <div>
-            <div className="stat-value">Discover</div>
-            <div className="stat-label">AniList + MangaDex</div>
+          <div className="live-tile-inner">
+            <div className="live-tile-face live-tile-front">
+              <div className="stat-icon">
+                <Compass size={18} />
+              </div>
+              <div>
+                <div className="stat-value">Discover</div>
+                <div className="stat-label">AniList + MangaDex</div>
+              </div>
+            </div>
+            <div className="live-tile-face live-tile-back">
+              <div className="stat-value">6 Sources</div>
+              <div className="stat-label">ComicK · WeebCentral · nhentai</div>
+            </div>
           </div>
         </button>
         <button className="stat-card" style={{ textAlign: 'left' }} onClick={() => setOnlineRoute('home')}>
-          <div className="stat-icon" style={{ background: 'rgba(245,158,11,0.14)', color: '#F59E0B' }}>
-            <Clock size={18} />
-          </div>
-          <div>
-            <div className="stat-value">{onlineHistory.length}</div>
-            <div className="stat-label">Continue Reading</div>
+          <div className="live-tile-inner">
+            <div className="live-tile-face live-tile-front">
+              <div className="stat-icon">
+                <Clock size={18} />
+              </div>
+              <div>
+                <div className="stat-value">{onlineHistory.length}</div>
+                <div className="stat-label">Continue Reading</div>
+              </div>
+            </div>
+            <div className="live-tile-face live-tile-back">
+              <div className="live-tile-back-title">
+                {latestRead?.manga.title ?? 'No Recent Reads'}
+              </div>
+              <div className="stat-label">
+                {latestRead ? `${latestRead.chapterLabel} · Page ${latestRead.pageIndex + 1}` : 'Browse Online Catalog ›'}
+              </div>
+            </div>
           </div>
         </button>
         <button className="stat-card" style={{ textAlign: 'left' }} onClick={() => setOnlineRoute('favorites')}>
-          <div className="stat-icon" style={{ background: 'rgba(244,63,94,0.14)', color: '#FB7185' }}>
-            <Heart size={18} />
-          </div>
-          <div>
-            <div className="stat-value">{onlineFavorites.length}</div>
-            <div className="stat-label">Online Favorites</div>
+          <div className="live-tile-inner">
+            <div className="live-tile-face live-tile-front">
+              <div className="stat-icon">
+                <Heart size={18} />
+              </div>
+              <div>
+                <div className="stat-value">{onlineFavorites.length}</div>
+                <div className="stat-label">Online Favorites</div>
+              </div>
+            </div>
+            <div className="live-tile-face live-tile-back">
+              <div className="live-tile-back-title">Follow List</div>
+              <div className="stat-label">Import/Export CSV & MAL XML</div>
+            </div>
           </div>
         </button>
         <button className="stat-card" style={{ textAlign: 'left' }} onClick={() => setOnlineRoute('bookmarks')}>
-          <div className="stat-icon" style={{ background: 'rgba(16,185,129,0.14)', color: '#10B981' }}>
-            <Bookmark size={18} />
-          </div>
-          <div>
-            <div className="stat-value">{onlineBookmarks.length}</div>
-            <div className="stat-label">Online Bookmarks</div>
+          <div className="live-tile-inner">
+            <div className="live-tile-face live-tile-front">
+              <div className="stat-icon">
+                <Bookmark size={18} />
+              </div>
+              <div>
+                <div className="stat-value">{onlineBookmarks.length}</div>
+                <div className="stat-label">Online Bookmarks</div>
+              </div>
+            </div>
+            <div className="live-tile-face live-tile-back">
+              <div className="live-tile-back-title">Saved Pages</div>
+              <div className="stat-label">Jump right back to your spot ›</div>
+            </div>
           </div>
         </button>
         <button
@@ -273,15 +309,23 @@ export function OnlineHomeView() {
           onClick={() => void checkOnlineFollowUpdates()}
           title="Check followed online manga for newly released chapters"
         >
-          <div className="stat-icon" style={{ background: 'rgba(139,92,246,0.14)', color: '#A78BFA' }}>
-            <RefreshCw size={18} className={checkingOnlineUpdates ? 'spin' : ''} />
-          </div>
-          <div>
-            <div className="stat-value">
-              {checkingOnlineUpdates ? '...' : onlineUpdates.length}
+          <div className="live-tile-inner">
+            <div className="live-tile-face live-tile-front">
+              <div className="stat-icon">
+                <RefreshCw size={18} className={checkingOnlineUpdates ? 'spin' : ''} />
+              </div>
+              <div>
+                <div className="stat-value">
+                  {checkingOnlineUpdates ? '...' : onlineUpdates.length}
+                </div>
+                <div className="stat-label">
+                  {checkingOnlineUpdates ? 'Checking...' : 'New Updates'}
+                </div>
+              </div>
             </div>
-            <div className="stat-label">
-              {checkingOnlineUpdates ? 'Checking...' : 'New Updates'}
+            <div className="live-tile-face live-tile-back">
+              <div className="live-tile-back-title">Check Follows</div>
+              <div className="stat-label">Scan for new chapters now ›</div>
             </div>
           </div>
         </button>

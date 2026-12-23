@@ -21,14 +21,14 @@
   color-scheme: dark;
   --bg-window: #171717;
   --bg-window-solid: #171717;
-  --bg-mica-sidebar: #1f1f1f;
-  --bg-content: #121212;
-  --bg-content-solid: #121212;
-  --bg-surface: #262626;
-  --bg-surface-hover: #323232;
-  --bg-surface-active: #3d3d3d;
-  --bg-card: #212121;
-  --bg-card-solid: #212121;
+  --bg-mica-sidebar: #141414;
+  --bg-content: #000000;
+  --bg-content-solid: #000000;
+  --bg-surface: #222222;
+  --bg-surface-hover: #2d2d2d;
+  --bg-surface-active: #383838;
+  --bg-card: #1f1f1f;
+  --bg-card-solid: #1f1f1f;
   --bg-elevated: #2b2b2b;
   --bg-acrylic: #222222;
   --bg-input: #2b2b2b;
@@ -2408,4 +2408,242 @@ img {
   background: var(--bg-card);
   border: 1px solid var(--border-card);
   margin: 12px 0;
+}
+
+/* ==================== CLASSIC WINDOWS 10 / 8.1 UWP & METRO POLISH ==================== */
+/* 1. Unblurred solid Windows 8/10 Store Feature Panel (no frosted/blurred hero background) */
+.hero-bg,
+.hero-scrim {
+  display: none !important;
+}
+
+.hero-banner,
+.detail-hero {
+  background: #171717 !important;
+  border: 1px solid var(--border-card) !important;
+  border-left: 4px solid var(--accent) !important;
+  box-shadow: none !important;
+}
+
+[data-theme='light'] .hero-banner,
+[data-theme='light'] .detail-hero {
+  background: #f0f0f0 !important;
+}
+
+/* 2. Full-bleed Metro Poster Tiles + Reveal Border + Tile Press */
+.series-card {
+  padding: 0 !important;
+  gap: 0 !important;
+  background: var(--bg-card) !important;
+  border: 2px solid transparent !important;
+  outline: 1px solid var(--border-card);
+  transition: border-color 100ms ease, transform 90ms ease !important;
+}
+
+.series-card:hover {
+  outline: none;
+  border-color: rgba(255, 255, 255, 0.72) !important;
+}
+
+[data-theme='light'] .series-card:hover {
+  border-color: var(--accent) !important;
+}
+
+.series-card:active {
+  transform: scale(0.985) !important;
+}
+
+.series-title {
+  padding: 8px 10px 2px;
+}
+
+.series-sub {
+  padding: 0 10px 10px;
+}
+
+/* 3. Solid Opaque Badges (zero frosted glass) */
+.badge-dark {
+  background: #000000 !important;
+  border: 1px solid #444444 !important;
+  backdrop-filter: none !important;
+}
+
+.badge-accent {
+  background: var(--accent) !important;
+  border: none !important;
+}
+
+/* 4. Windows 10 Command Bar & Typography */
+.filter-bar {
+  background: var(--bg-mica-sidebar);
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 8px 12px;
+  margin-bottom: 16px;
+}
+
+.page-title {
+  font-weight: 200 !important;
+  font-size: 34px !important;
+  letter-spacing: -0.025em !important;
+}
+
+.section-title::after {
+  content: ' \203A';
+  opacity: 0.75;
+  font-weight: 400;
+}
+
+/* 5. Windows 10 Dialogs with Accent Frame & Footer Strip */
+.modal-panel {
+  border: 2px solid var(--accent) !important;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.75) !important;
+}
+
+.modal-footer {
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/* 6. Classic UWP Title Bar Back Button */
+.app-titlebar {
+  background: #000000;
+}
+
+[data-theme='light'] .app-titlebar {
+  background: #e6e6e6;
+}
+
+.app-titlebar > div:first-child > button:first-child {
+  width: 34px;
+  height: 34px;
+  margin-left: -8px;
+}
+
+.app-titlebar > div:first-child > button:first-child:not(:disabled):hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+/* 7. Windows 8 / 10 Metro Live-Tile Flip, Turnstile & 3D Press Animations */
+@keyframes viewFadeIn {
+  from {
+    opacity: 0;
+    transform: translateX(22px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes metroLiveTileFlip {
+  0%, 38% {
+    transform: rotateX(0deg);
+  }
+  45%, 88% {
+    transform: rotateX(180deg);
+  }
+  95%, 100% {
+    transform: rotateX(360deg);
+  }
+}
+
+@keyframes metroCardFlipIn {
+  from {
+    opacity: 0;
+    transform: perspective(800px) rotateY(-10deg) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: perspective(800px) rotateY(0deg) translateY(0);
+  }
+}
+
+.stats-strip {
+  perspective: 1000px;
+}
+
+.stats-strip .stat-card {
+  position: relative;
+  padding: 0 !important;
+  height: 94px;
+  overflow: visible;
+  perspective: 900px;
+  transition: border-color 110ms ease, transform 90ms ease !important;
+}
+
+.live-tile-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  animation: metroLiveTileFlip 12s cubic-bezier(0.22, 0.85, 0.3, 1) infinite;
+  transition: transform 420ms cubic-bezier(0.22, 0.85, 0.3, 1);
+}
+
+.stats-strip .stat-card:nth-child(2) .live-tile-inner { animation-delay: 2.4s; }
+.stats-strip .stat-card:nth-child(3) .live-tile-inner { animation-delay: 4.8s; }
+.stats-strip .stat-card:nth-child(4) .live-tile-inner { animation-delay: 7.2s; }
+.stats-strip .stat-card:nth-child(5) .live-tile-inner { animation-delay: 9.6s; }
+
+.stats-strip .stat-card:hover .live-tile-inner {
+  animation-play-state: paused;
+  transform: rotateX(180deg) !important;
+}
+
+.live-tile-face {
+  position: absolute;
+  inset: 0;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.live-tile-back {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  transform: rotateX(180deg);
+  background: rgba(0, 0, 0, 0.16);
+}
+
+.live-tile-back-title {
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-strip .stat-card:active {
+  transform: scale(0.975) !important;
+}
+
+.series-card {
+  transform-style: preserve-3d;
+  animation: metroCardFlipIn 260ms cubic-bezier(0.1, 0.9, 0.2, 1) both;
+}
+
+.series-card:hover {
+  transform: perspective(800px) translateY(-2px) !important;
+}
+
+.series-card:active {
+  transform: perspective(700px) rotateX(3deg) scale(0.975) !important;
+}
+
+.series-card .series-poster-img {
+  transition: transform 240ms cubic-bezier(0.1, 0.9, 0.2, 1);
+}
+
+.series-card:hover .series-poster-img {
+  transform: scale(1.03);
 }
