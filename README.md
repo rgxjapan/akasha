@@ -6,7 +6,7 @@
 
 **A Windows 10 manga & comic library and reader — native Rust (Tauri v2) core with local + multi-source online reading.**
 
-Version 6.4 (Windows 10 Edition) · formerly known as Tankō
+Version 6.5 (Windows 10 Edition) · formerly known as Tankō
 
 </div>
 
@@ -14,7 +14,7 @@ Version 6.4 (Windows 10 Edition) · formerly known as Tankō
 
 ## Architecture
 
-| | v1.0 (Electron) | v6.4 (Tauri v2 + Rust) |
+| | v1.0 (Electron) | v6.5 (Tauri v2 + Rust) |
 |---|---|---|
 | Interface | React + Fluent styling | React 19 + TypeScript + Vite |
 | Backend | Node.js / TypeScript | Native Rust (`akasha_lib`) |
