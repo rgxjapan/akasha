@@ -40,6 +40,18 @@ pub struct Series {
     pub reading_mode: Option<String>,
     #[serde(default)]
     pub fit_mode: Option<String>,
+    #[serde(default)]
+    pub metadata_source: Option<String>,
+    #[serde(default)]
+    pub external_id: Option<String>,
+    #[serde(default)]
+    pub metadata_manual: bool,
+    #[serde(default)]
+    pub alt_titles: Vec<String>,
+    #[serde(default)]
+    pub characters: Vec<String>,
+    #[serde(default)]
+    pub language: String,
     pub added_at: i64,
     pub updated_at: i64,
     pub last_read_at: Option<i64>,
@@ -281,6 +293,18 @@ pub struct SeriesMetadataUpdate {
     pub reading_mode: Option<Option<String>>,
     #[serde(deserialize_with = "double_option", skip_serializing_if = "Option::is_none")]
     pub fit_mode: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata_source: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata_manual: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alt_titles: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub characters: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -501,11 +525,33 @@ pub struct MetadataPreviewResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub external_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matched_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metadata: Option<SeriesMetadataUpdate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanReport {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub library_id: Option<i64>,
+    pub library_name: String,
+    pub total_scanned: usize,
+    pub identified: usize,
+    pub metadata_updated: usize,
+    pub new_chapters: usize,
+    pub skipped_unchanged: usize,
+    pub unidentified: usize,
+    pub failed: usize,
+    pub duration_ms: u64,
+    pub errors: Vec<String>,
+    pub finished_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

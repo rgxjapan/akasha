@@ -468,32 +468,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
       metaFetchingRef.current = true;
       let updatedCount = 0;
+      let doneCount = 0;
       setMetadataFetchStatus({ current: 0, total: candidates.length });
 
       try {
-        for (let i = 0; i < candidates.length; i++) {
-          const s = candidates[i];
-          setMetadataFetchStatus({ current: i + 1, total: candidates.length });
-          try {
-            const res = await window.akasha.fetchSeriesMetadata(s.id, false, true);
-            if (res.ok && res.series) {
-              updatedCount += 1;
-              setSeries((prev) =>
-                prev.map((item) => (item.id === s.id ? res.series! : item))
-              );
-            } else {
-              setSeries((prev) =>
-                prev.map((item) =>
-                  item.id === s.id ? { ...item, metadataFetched: true } : item
-                )
-              );
+        const queue = [...candidates];
+        const concurrency = Math.min(3, queue.length);
+        const worker = async () => {
+          while (queue.length > 0) {
+            const s = queue.shift();
+            if (!s) break;
+            try {
+              const res = await window.akasha.fetchSeriesMetadata(s.id, false, true);
+              if (res.ok && res.series) {
+                updatedCount += 1;
+                setSeries((prev) =>
+                  prev.map((item) => (item.id === s.id ? res.series! : item))
+                );
+              } else {
+                setSeries((prev) =>
+                  prev.map((item) =>
+                    item.id === s.id ? { ...item, metadataFetched: true } : item
+                  )
+                );
+              }
+            } catch {
+              // ignore transient network error
+            } finally {
+              doneCount += 1;
+              setMetadataFetchStatus({ current: doneCount, total: candidates.length });
             }
-          } catch {
-            // ignore transient network error
+            await new Promise((r) => setTimeout(r, 150));
           }
-          // Polite delay between API calls
-          await new Promise((r) => setTimeout(r, 420));
-        }
+        };
+        await Promise.all(Array.from({ length: concurrency }, () => worker()));
 
         if (showToastSummary) {
           toast(
@@ -636,9 +644,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (autoDetectNsfwRef.current) {
       runVisualNsfwScan(ser, false).catch(() => {});
     }
-    // Only fire passive background web metadata fetching when in Online mode
-    // (Local mode stays offline-first; explicit Fetch Info / Fetch Missing / Rescan still work)
-    if (autoFetchMetaRef.current && appModeRef.current === 'online') {
+    // Auto-identify newly added / unidentified series (skipping already-fetched or manual ones)
+    if (autoFetchMetaRef.current) {
       runMetadataAutoFetch(ser, false).catch(() => {});
     }
     // Fire background visual chapter-divider detection once per large single-chapter book
@@ -1067,7 +1074,16 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       ]);
       await window.akasha.scanAllLibraries(forceCovers);
       await refreshAll();
-      toast('Library rescanned — checking chapters & missing info', 'success');
+      const reports = await window.akasha.getScanReports(3).catch(() => []);
+      if (reports.length > 0) {
+        const r = reports[0];
+        toast(
+          `Scanned ${r.totalScanned} · Skipped ${r.skippedUnchanged} unchanged · +${r.newChapters} chapters`,
+          r.failed > 0 ? 'info' : 'success'
+        );
+      } else {
+        toast('Library rescanned — checking chapters & missing info', 'success');
+      }
     },
     [refreshAll, toast]
   );

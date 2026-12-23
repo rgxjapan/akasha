@@ -79,7 +79,9 @@ pub struct UpsertChapterInput<'a> {
 const SERIES_COLS: &str = "id, library_id, title, sort_title, path, author, artist, publisher, year,
     status, synopsis, genres_json, tags_json, rating, cover_path, custom_cover,
     is_favorite, is_nsfw, nsfw_checked, metadata_fetched, chapters_checked,
-    reading_direction, reading_mode, fit_mode, added_at, updated_at, last_read_at";
+    reading_direction, reading_mode, fit_mode, metadata_source, external_id,
+    metadata_manual, alt_titles_json, characters_json, language,
+    added_at, updated_at, last_read_at";
 
 const CHAPTER_COLS: &str = "id, series_id, title, number, volume, path, sub_key, page_start, page_end,
     format, page_count, file_size, sort_order, cover_path, current_page, scroll_progress,
@@ -121,9 +123,15 @@ fn map_series_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Series> {
         reading_direction: non_empty(r.get(21)?),
         reading_mode: non_empty(r.get(22)?),
         fit_mode: non_empty(r.get(23)?),
-        added_at: r.get(24)?,
-        updated_at: r.get(25)?,
-        last_read_at: r.get(26)?,
+        metadata_source: non_empty(r.get(24)?),
+        external_id: non_empty(r.get(25)?),
+        metadata_manual: r.get::<_, i64>(26).unwrap_or(0) != 0,
+        alt_titles: safe_parse_array(r.get(27).ok()),
+        characters: safe_parse_array(r.get(28).ok()),
+        language: r.get::<_, Option<String>>(29).ok().flatten().unwrap_or_default(),
+        added_at: r.get(30)?,
+        updated_at: r.get(31)?,
+        last_read_at: r.get(32)?,
         chapter_count: 0,
         read_chapter_count: 0,
         total_pages: 0,
@@ -236,6 +244,13 @@ impl AkashaDb {
                 reading_direction TEXT,
                 reading_mode TEXT,
                 fit_mode TEXT,
+                fingerprint TEXT NOT NULL DEFAULT '',
+                metadata_source TEXT,
+                external_id TEXT,
+                metadata_manual INTEGER NOT NULL DEFAULT 0,
+                alt_titles_json TEXT NOT NULL DEFAULT '[]',
+                characters_json TEXT NOT NULL DEFAULT '[]',
+                language TEXT NOT NULL DEFAULT '',
                 added_at INTEGER NOT NULL,
                 updated_at INTEGER NOT NULL,
                 last_read_at INTEGER,
@@ -333,6 +348,21 @@ impl AkashaDb {
                 latest_chapter TEXT,
                 checked_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS metadata_cache (
+                cache_key TEXT PRIMARY KEY,
+                source TEXT NOT NULL,
+                external_id TEXT,
+                matched_title TEXT,
+                payload_json TEXT NOT NULL,
+                fetched_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS scan_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                library_id INTEGER,
+                library_name TEXT NOT NULL,
+                report_json TEXT NOT NULL,
+                finished_at INTEGER NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_series_library ON series(library_id);
             CREATE INDEX IF NOT EXISTS idx_series_last_read ON series(last_read_at);
             CREATE INDEX IF NOT EXISTS idx_chapters_series ON chapters(series_id, sort_order);
@@ -343,15 +373,25 @@ impl AkashaDb {
 
         // Incremental column migrations for databases created by older builds.
         let series_cols = table_columns(&conn, "series");
-        for col in ["is_nsfw", "nsfw_checked", "metadata_fetched", "chapters_checked"] {
+        for col in ["is_nsfw", "nsfw_checked", "metadata_fetched", "chapters_checked", "metadata_manual"] {
             if !series_cols.iter().any(|c| c == col) {
                 let _ = conn.execute_batch(&format!(
                     "ALTER TABLE series ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0;"
                 ));
             }
         }
-        if !series_cols.iter().any(|c| c == "fit_mode") {
-            let _ = conn.execute_batch("ALTER TABLE series ADD COLUMN fit_mode TEXT;");
+        for (col, ddl) in [
+            ("fit_mode", "TEXT"),
+            ("fingerprint", "TEXT NOT NULL DEFAULT ''"),
+            ("metadata_source", "TEXT"),
+            ("external_id", "TEXT"),
+            ("alt_titles_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("characters_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("language", "TEXT NOT NULL DEFAULT ''"),
+        ] {
+            if !series_cols.iter().any(|c| c == col) {
+                let _ = conn.execute_batch(&format!("ALTER TABLE series ADD COLUMN {col} {ddl};"));
+            }
         }
 
         let ch_cols = table_columns(&conn, "chapters");
@@ -922,6 +962,41 @@ impl AkashaDb {
         if let Some(v) = &patch.fit_mode {
             sets.push("fit_mode = ?");
             vals.push(opt_text(v));
+        }
+        if let Some(v) = &patch.metadata_source {
+            sets.push("metadata_source = ?");
+            vals.push(v.clone().into());
+        }
+        if let Some(v) = &patch.external_id {
+            sets.push("external_id = ?");
+            vals.push(v.clone().into());
+        }
+        if let Some(v) = patch.metadata_manual {
+            sets.push("metadata_manual = ?");
+            vals.push((v as i64).into());
+        } else if patch.title.is_some()
+            || patch.author.is_some()
+            || patch.artist.is_some()
+            || patch.synopsis.is_some()
+            || patch.genres.is_some()
+            || patch.tags.is_some()
+        {
+            // Protect manual user edits from being overwritten by future automatic rescans
+            if patch.metadata_source.is_none() {
+                sets.push("metadata_manual = 1");
+            }
+        }
+        if let Some(v) = &patch.alt_titles {
+            sets.push("alt_titles_json = ?");
+            vals.push(serde_json::to_string(v).unwrap_or_else(|_| "[]".into()).into());
+        }
+        if let Some(v) = &patch.characters {
+            sets.push("characters_json = ?");
+            vals.push(serde_json::to_string(v).unwrap_or_else(|_| "[]".into()).into());
+        }
+        if let Some(v) = &patch.language {
+            sets.push("language = ?");
+            vals.push(v.clone().into());
         }
 
         if !sets.is_empty() {
@@ -1595,6 +1670,132 @@ impl AkashaDb {
                checked_at = excluded.checked_at",
             params![item_key, chapter_count as i64, latest_chapter, now_ms()],
         );
+    }
+
+    // ==================== FINGERPRINTS, METADATA CACHE & SCAN HISTORY ====================
+
+    pub fn get_series_fingerprint(&self, id: i64) -> String {
+        let Ok(conn) = self.conn.lock() else { return String::new() };
+        conn.query_row("SELECT fingerprint FROM series WHERE id = ?1", params![id], |r| r.get(0))
+            .unwrap_or_default()
+    }
+
+    pub fn set_series_fingerprint(&self, id: i64, fp: &str) {
+        if let Ok(conn) = self.conn.lock() {
+            let _ = conn.execute("UPDATE series SET fingerprint = ?1 WHERE id = ?2", params![fp, id]);
+        }
+    }
+
+    pub fn find_series_by_fingerprint(&self, library_id: i64, fp: &str) -> Option<i64> {
+        if fp.is_empty() {
+            return None;
+        }
+        let conn = self.conn.lock().ok()?;
+        conn.query_row(
+            "SELECT id FROM series WHERE library_id = ?1 AND fingerprint = ?2 LIMIT 1",
+            params![library_id, fp],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None)
+    }
+
+    pub fn relocate_series_path(&self, id: i64, old_path: &str, new_path: &str, new_title: Option<&str>) {
+        let Ok(conn) = self.conn.lock() else { return };
+        let _ = conn.execute(
+            "UPDATE series SET path = ?1, updated_at = ?2 WHERE id = ?3",
+            params![new_path, now_ms(), id],
+        );
+        if let Some(title) = new_title {
+            let _ = conn.execute(
+                "UPDATE series SET title = ?1, sort_title = ?2 WHERE id = ?3 AND metadata_manual = 0 AND metadata_fetched = 0",
+                params![title, auto_sort_title(title), id],
+            );
+        }
+        // Update chapter paths belonging to the relocated folder or archive
+        if let Ok(mut stmt) = conn.prepare("SELECT id, path FROM chapters WHERE series_id = ?1") {
+            let rows: Vec<(i64, String)> = stmt
+                .query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))
+                .ok()
+                .map(|it| it.flatten().collect())
+                .unwrap_or_default();
+            for (cid, ch_path) in rows {
+                if ch_path == old_path {
+                    let _ = conn.execute("UPDATE chapters SET path = ?1 WHERE id = ?2", params![new_path, cid]);
+                } else if let Some(rest) = ch_path.strip_prefix(old_path) {
+                    let updated = format!("{new_path}{rest}");
+                    let _ = conn.execute("UPDATE chapters SET path = ?1 WHERE id = ?2", params![updated, cid]);
+                }
+            }
+        };
+    }
+
+    pub fn get_cached_metadata(&self, cache_key: &str) -> Option<MetadataPreviewResult> {
+        let conn = self.conn.lock().ok()?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT payload_json FROM metadata_cache WHERE cache_key = ?1",
+                params![cache_key],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+        raw.and_then(|s| serde_json::from_str::<MetadataPreviewResult>(&s).ok())
+    }
+
+    pub fn put_cached_metadata(&self, cache_key: &str, res: &MetadataPreviewResult) {
+        if !res.ok {
+            return;
+        }
+        let Ok(conn) = self.conn.lock() else { return };
+        if let Ok(json_str) = serde_json::to_string(res) {
+            let _ = conn.execute(
+                "INSERT INTO metadata_cache (cache_key, source, external_id, matched_title, payload_json, fetched_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(cache_key) DO UPDATE SET
+                   source = excluded.source,
+                   external_id = excluded.external_id,
+                   matched_title = excluded.matched_title,
+                   payload_json = excluded.payload_json,
+                   fetched_at = excluded.fetched_at",
+                params![
+                    cache_key,
+                    res.source.as_deref().unwrap_or(""),
+                    res.external_id.as_deref(),
+                    res.matched_title.as_deref(),
+                    json_str,
+                    now_ms(),
+                ],
+            );
+        }
+    }
+
+    pub fn save_scan_report(&self, report: &ScanReport) {
+        let Ok(conn) = self.conn.lock() else { return };
+        if let Ok(json_str) = serde_json::to_string(report) {
+            let _ = conn.execute(
+                "INSERT INTO scan_history (library_id, library_name, report_json, finished_at) VALUES (?1, ?2, ?3, ?4)",
+                params![report.library_id, report.library_name, json_str, report.finished_at],
+            );
+            let _ = conn.execute(
+                "DELETE FROM scan_history WHERE id NOT IN (SELECT id FROM scan_history ORDER BY finished_at DESC LIMIT 30)",
+                [],
+            );
+        }
+    }
+
+    pub fn get_scan_reports(&self, limit: usize) -> Vec<ScanReport> {
+        let Ok(conn) = self.conn.lock() else { return Vec::new() };
+        let Ok(mut stmt) = conn.prepare("SELECT report_json FROM scan_history ORDER BY finished_at DESC LIMIT ?1") else {
+            return Vec::new();
+        };
+        stmt.query_map(params![limit as i64], |r| r.get::<_, String>(0))
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|s| serde_json::from_str::<ScanReport>(&s).ok())
+            .collect()
     }
 
     fn query_online_bookmarks(conn: &Connection) -> Vec<OnlineBookmark> {

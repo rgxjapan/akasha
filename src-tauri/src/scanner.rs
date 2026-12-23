@@ -5,9 +5,9 @@ use crate::archive::{
     is_image_name, list_chapter_pages, nat_cmp, parse_chapter_number, parse_comic_info, read_chapter_page,
     ParsedComicInfo,
 };
-use crate::cache::CacheManager;
+use crate::cache::{now_ms, CacheManager};
 use crate::db::{AkashaDb, UpsertChapterInput, UpsertSeriesInput};
-use crate::models::{LibraryFolder, ScanProgress};
+use crate::models::{LibraryFolder, ScanProgress, ScanReport};
 use crate::nsfw::{detect_nsfw, NsfwCheckInput};
 use std::collections::HashSet;
 use std::fs;
@@ -214,21 +214,88 @@ fn progress_event(phase: &str, lib: Option<&LibraryFolder>, current: usize, tota
     }
 }
 
+fn compute_series_fingerprint(ds: &DiscoveredSeries) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |bytes: &[u8]| {
+        for &b in bytes {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+        h ^= 0xff;
+    };
+    for ch in &ds.chapters {
+        let rel_name = if ch.path == ds.path {
+            "."
+        } else {
+            Path::new(&ch.path)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or(&ch.title)
+        };
+        mix(rel_name.as_bytes());
+        mix(ch.format.as_bytes());
+        mix(&ch.file_size.to_le_bytes());
+        if let Ok(meta) = fs::metadata(&ch.path) {
+            if let Ok(modified) = meta.modified() {
+                if let Ok(dur) = modified.duration_since(std::time::UNIX_EPOCH) {
+                    mix(&(dur.as_millis() as u64).to_le_bytes());
+                }
+            }
+        }
+    }
+    format!("{h:016x}")
+}
+
 fn scan_library_inner(
     db: &AkashaDb,
     cache: &CacheManager,
     library: &LibraryFolder,
     force_covers: bool,
     progress: ProgressFn<'_>,
-) -> Result<usize, String> {
+) -> Result<ScanReport, String> {
+    let started = std::time::Instant::now();
     let discovered = discover_library(Path::new(&library.path)).map_err(|e| e.to_string())?;
     let total = discovered.len();
-    let mut seen_series_paths: HashSet<&str> = HashSet::new();
+    let mut seen_series_paths: HashSet<String> = HashSet::new();
     let auto_detect_nsfw = db.get_settings().auto_detect_nsfw;
+    let mut report = ScanReport {
+        library_id: Some(library.id),
+        library_name: library.name.clone(),
+        total_scanned: total,
+        ..Default::default()
+    };
 
     for (idx, ds) in discovered.iter().enumerate() {
-        seen_series_paths.insert(ds.path.as_str());
+        seen_series_paths.insert(ds.path.clone());
         progress(ScanProgress { item: Some(ds.title.clone()), ..progress_event("scanning", Some(library), idx + 1, total) });
+
+        let fp = compute_series_fingerprint(ds);
+
+        // Rename / move recovery: if this path isn't in DB yet, check if an identical fingerprint
+        // in the same library moved/renamed from a missing path.
+        if db.get_series_by_path(&ds.path).is_none() {
+            if let Some(relocated_id) = db.find_series_by_fingerprint(library.id, &fp) {
+                if let Some(old_series) = db.get_series_by_id(relocated_id) {
+                    if !Path::new(&old_series.path).exists() {
+                        db.relocate_series_path(relocated_id, &old_series.path, &ds.path, Some(&ds.title));
+                    }
+                }
+            }
+        }
+
+        // Fast incremental skip: if fingerprint matches, chapters exist, and cover is intact,
+        // skip reopening archives and skip rewriting unchanged rows.
+        if !force_covers {
+            if let Some(existing) = db.get_series_by_path(&ds.path) {
+                let existing_fp = db.get_series_fingerprint(existing.id);
+                let has_chapters = !db.get_chapter_paths_for_series(existing.id).is_empty();
+                let cover_ok = existing.cover_path.as_deref().is_some_and(|p| Path::new(p).exists());
+                if !existing_fp.is_empty() && existing_fp == fp && has_chapters && cover_ok {
+                    report.skipped_unchanged += 1;
+                    continue;
+                }
+            }
+        }
 
         // Optional ComicInfo.xml at the series root, else inside the first chapter
         let mut comic_info: Option<ParsedComicInfo> = ds
@@ -278,6 +345,7 @@ fn scan_library_inner(
             reading_direction: if ci.manga { Some("rtl") } else { None },
         })?;
 
+        let existing_chapter_count = db.get_chapter_paths_for_series(series_id).len();
         let mut seen_chapter_keys: HashSet<String> = HashSet::new();
         let mut seen_archive_paths: HashSet<&str> = HashSet::new();
         let mut first_chapter_cover: Option<String> = None;
@@ -293,8 +361,8 @@ fn scan_library_inner(
                 list_chapter_pages(ch.format, &ch.path).pages
             };
 
-            // Does a single archive bundle several chapters (Ch 1, Ch 2, ...)?
-            let archive_slices = if ch.format != "pdf" && ch.format != "folder" && pages.len() >= 4 {
+            // Unified chapter grouping for BOTH local folders and archives (01 (1).jpg, 02 (1).jpg, etc.)
+            let archive_slices = if ch.format != "pdf" && pages.len() >= 2 {
                 detect_chapters_in_page_list(&pages).filter(|s| s.len() >= 2)
             } else {
                 None
@@ -407,6 +475,11 @@ fn scan_library_inner(
                 }
             }
         }
+
+        if sort_idx as usize > existing_chapter_count {
+            report.new_chapters += sort_idx as usize - existing_chapter_count;
+        }
+        db.set_series_fingerprint(series_id, &fp);
     }
 
     // Drop series that no longer exist in this library folder
@@ -417,7 +490,10 @@ fn scan_library_inner(
     }
 
     db.mark_library_scanned(library.id);
-    Ok(total)
+    report.duration_ms = started.elapsed().as_millis() as u64;
+    report.finished_at = now_ms();
+    db.save_scan_report(&report);
+    Ok(report)
 }
 
 /// Scans one library. With emit_done the "done" / "error" phases are reported too (single-library
@@ -429,13 +505,21 @@ pub fn scan_library(
     force_covers: bool,
     emit_done: bool,
     progress: ProgressFn<'_>,
-) -> Result<(), String> {
+) -> Result<ScanReport, String> {
     if !Path::new(&library.path).exists() {
+        let msg = format!("Folder not found: {}", library.path);
         progress(ScanProgress {
-            error: Some(format!("Folder not found: {}", library.path)),
+            error: Some(msg.clone()),
             ..progress_event("error", Some(library), 0, 0)
         });
-        return Ok(());
+        return Ok(ScanReport {
+            library_id: Some(library.id),
+            library_name: library.name.clone(),
+            failed: 1,
+            errors: vec![msg],
+            finished_at: now_ms(),
+            ..Default::default()
+        });
     }
 
     let owns_scan_flag = !SCANNING.swap(true, Ordering::SeqCst);
@@ -446,16 +530,23 @@ pub fn scan_library(
     }
 
     match result {
-        Ok(total) => {
+        Ok(report) => {
             if emit_done {
-                progress(progress_event("done", Some(library), total, total));
+                progress(progress_event("done", Some(library), report.total_scanned, report.total_scanned));
             }
-            Ok(())
+            Ok(report)
         }
         Err(err) => {
             if emit_done {
-                progress(ScanProgress { error: Some(err), ..progress_event("error", Some(library), 0, 0) });
-                Ok(())
+                progress(ScanProgress { error: Some(err.clone()), ..progress_event("error", Some(library), 0, 0) });
+                Ok(ScanReport {
+                    library_id: Some(library.id),
+                    library_name: library.name.clone(),
+                    failed: 1,
+                    errors: vec![err],
+                    finished_at: now_ms(),
+                    ..Default::default()
+                })
             } else {
                 Err(err)
             }

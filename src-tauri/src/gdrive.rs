@@ -1,7 +1,7 @@
 //! Read-only Google Drive shared folder scanner and on-demand image streamer.
 //! Supports folders shared with "Anyone with the link – Viewer" without requiring an API key.
 
-use crate::archive::{clean_title, is_image_name, nat_cmp, parse_chapter_number};
+use crate::archive::{clean_title, detect_chapters_in_page_list, is_image_name, nat_cmp, parse_chapter_number};
 use crate::cache::CacheManager;
 use crate::db::{AkashaDb, UpsertChapterInput, UpsertSeriesInput};
 use crate::models::{Chapter, LibraryFolder, ScanProgress};
@@ -286,11 +286,26 @@ async fn collect_gdrive_series(http: &Client, series_id: &str, series_title: &st
     }
 
     if !direct_images.is_empty() && chapters.is_empty() {
-        chapters.push(DiscoveredGdriveChapter {
-            folder_id: series_id.to_string(),
-            title: "Chapter 1".to_string(),
-            pages: direct_images,
-        });
+        let names: Vec<String> = direct_images.iter().map(|p| p.name.clone()).collect();
+        if let Some(slices) = detect_chapters_in_page_list(&names) {
+            for sl in slices {
+                let start = sl.page_start.max(0) as usize;
+                let end = (sl.page_end as usize).min(direct_images.len());
+                if start < end {
+                    chapters.push(DiscoveredGdriveChapter {
+                        folder_id: series_id.to_string(),
+                        title: sl.title,
+                        pages: direct_images[start..end].to_vec(),
+                    });
+                }
+            }
+        } else {
+            chapters.push(DiscoveredGdriveChapter {
+                folder_id: series_id.to_string(),
+                title: "Chapter 1".to_string(),
+                pages: direct_images,
+            });
+        }
     }
 
     if chapters.is_empty() {

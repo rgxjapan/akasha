@@ -41,6 +41,12 @@ export interface Series {
   readingDirection: ReadingDirection | null;
   readingMode: ReadingMode | null;
   fitMode: FitMode | null;
+  metadataSource?: string | null;
+  externalId?: string | null;
+  metadataManual?: boolean;
+  altTitles?: string[];
+  characters?: string[];
+  language?: string;
   addedAt: number;
   updatedAt: number;
   lastReadAt: number | null;
@@ -153,6 +159,21 @@ export interface AppSettings {
   onboardingCompleted: boolean;
   gdriveSyncIntervalMin: number;
   checkOnlineUpdatesOnStartup: boolean;
+}
+
+export interface ScanReport {
+  libraryId?: number;
+  libraryName: string;
+  totalScanned: number;
+  identified: number;
+  metadataUpdated: number;
+  newChapters: number;
+  skippedUnchanged: number;
+  unidentified: number;
+  failed: number;
+  durationMs: number;
+  errors: string[];
+  finishedAt: number;
 }
 
 export interface ScanProgress {
@@ -388,6 +409,7 @@ export interface AkashaApi {
   removeLibrary: (id: number) => Promise<void>;
   scanAllLibraries: (forceCovers?: boolean) => Promise<void>;
   scanLibrary: (id: number, forceCovers?: boolean) => Promise<void>;
+  getScanReports: (limit?: number) => Promise<ScanReport[]>;
   addDemoLibrary: () => Promise<LibraryFolder | null>;
   removeDemoLibrary: () => Promise<void>;
   getAllSeries: () => Promise<Series[]>;

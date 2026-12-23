@@ -584,3 +584,99 @@ fn online_persistence_roundtrip() {
     db.remove_online_history("md:abc");
     assert!(db.get_online_history().is_empty());
 }
+
+#[test]
+fn incremental_scan_persistence_rename_and_manual_metadata_protection() {
+    let tmp = TempDir::new("v65-scan");
+    let dir = tmp.path();
+    let tiny_png: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+        0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00,
+        0x00, 0x03, 0x01, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E,
+        0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+    let lib_a = dir.join("lib_a");
+    let lib_b = dir.join("lib_b");
+    let series_folder = lib_a.join("706958");
+    let series_b = lib_b.join("Same Manga");
+    fs::create_dir_all(&series_folder).unwrap();
+    fs::create_dir_all(&series_b).unwrap();
+
+    // Multi-chapter 01 (1) / 02 (1) inside a local folder + sequential pages in lib_b
+    for name in ["01 (1).jpg", "01 (2).jpg", "02 (1).jpg", "02 (2).jpg"] {
+        fs::write(series_folder.join(name), tiny_png).unwrap();
+    }
+    for name in ["001.jpg", "002.jpg", "003.jpg"] {
+        fs::write(series_b.join(name), tiny_png).unwrap();
+    }
+
+    let db = AkashaDb::open(dir).unwrap();
+    let cache = CacheManager::new(dir);
+    let lib1 = db.add_library(&lib_a.to_string_lossy(), Some("Lib A"), false).unwrap();
+    let lib2 = db.add_library(&lib_b.to_string_lossy(), Some("Lib B"), false).unwrap();
+
+    // 1. Initial scan detects 2 chapters in folder A (01 & 02) and 1 single chapter in folder B (001..003)
+    let r1 = scan_library(&db, &cache, &lib1, false, false, &|_| {}).unwrap();
+    let r2 = scan_library(&db, &cache, &lib2, false, false, &|_| {}).unwrap();
+    assert_eq!((r1.total_scanned, r1.skipped_unchanged, r1.new_chapters), (1, 0, 2));
+    assert_eq!((r2.total_scanned, r2.skipped_unchanged, r2.new_chapters), (1, 0, 1));
+
+    let s1 = db.get_series_by_path(&series_folder.to_string_lossy()).unwrap();
+    let chs1 = db.get_chapters_by_series(s1.id);
+    assert_eq!(chs1.len(), 2);
+    assert_eq!((chs1[0].page_count, chs1[1].page_count), (2, 2));
+
+    // Manual metadata correction must survive rescans
+    db.update_series_metadata(
+        s1.id,
+        &SeriesMetadataUpdate {
+            title: Some("Custom Corrected Title".into()),
+            ..Default::default()
+        },
+    );
+    let s1_manual = db.get_series_by_id(s1.id).unwrap();
+    assert!(s1_manual.metadata_manual);
+
+    // 2. Rescan unchanged -> skipped_unchanged == 1, manual title preserved
+    let r1_again = scan_library(&db, &cache, &lib1, false, false, &|_| {}).unwrap();
+    assert_eq!(r1_again.skipped_unchanged, 1);
+    assert_eq!(db.get_series_by_id(s1.id).unwrap().title, "Custom Corrected Title");
+
+    // 3. Rename folder -> relocate preserves series ID & reading progress
+    db.save_reading_progress(&SaveProgressInput {
+        chapter_id: chs1[0].id,
+        current_page: 1,
+        scroll_progress: Some(0.5),
+        is_completed: Some(false),
+    });
+    let renamed = lib_a.join("706958 Renamed");
+    fs::rename(&series_folder, &renamed).unwrap();
+    let _r1_renamed = scan_library(&db, &cache, &lib1, false, false, &|_| {}).unwrap();
+    let relocated_row = db.get_series_by_path(&renamed.to_string_lossy()).unwrap();
+    assert_eq!(relocated_row.id, s1.id);
+    assert_eq!(db.get_series_by_id(relocated_row.id).unwrap().title, "Custom Corrected Title");
+    assert_eq!(db.get_chapters_by_series(relocated_row.id)[0].current_page, 1);
+
+    // 4. Restart DB -> all data & metadata cache persist
+    drop(db);
+    let reopened = AkashaDb::open(dir).unwrap();
+    assert_eq!(reopened.get_series_by_id(s1.id).unwrap().title, "Custom Corrected Title");
+    reopened.put_cached_metadata(
+        "code:706958",
+        &MetadataPreviewResult {
+            ok: true,
+            source: Some("nhentai".into()),
+            external_id: Some("706958".into()),
+            matched_title: Some("Sample".into()),
+            cover_url: None,
+            metadata: None,
+            message: None,
+        },
+    );
+    assert!(reopened.get_cached_metadata("code:706958").is_some());
+
+    // 5. Removing Lib A must not touch Lib B
+    reopened.remove_library(lib1.id);
+    assert!(reopened.get_series_by_path(&series_b.to_string_lossy()).is_some());
+}

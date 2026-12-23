@@ -689,6 +689,29 @@ fn merge_fetched_metadata(series: &Series, incoming: &SeriesMetadataUpdate, forc
     if incoming.is_nsfw == Some(true) {
         patch.is_nsfw = Some(true);
     }
+    if let Some(v) = &incoming.metadata_source {
+        if force || series.metadata_source.is_none() {
+            patch.metadata_source = Some(v.clone());
+        }
+    }
+    if let Some(v) = &incoming.external_id {
+        if force || series.external_id.is_none() {
+            patch.external_id = Some(v.clone());
+        }
+    }
+    if let Some(v) = incoming.alt_titles.as_ref().filter(|a| !a.is_empty()) {
+        if force || series.alt_titles.is_empty() {
+            patch.alt_titles = Some(v.clone());
+        }
+    }
+    if let Some(v) = incoming.characters.as_ref().filter(|c| !c.is_empty()) {
+        if force || series.characters.is_empty() {
+            patch.characters = Some(v.clone());
+        }
+    }
+    if let Some(v) = filled(&incoming.language).filter(|_| force || series.language.is_empty()) {
+        patch.language = Some(v);
+    }
     patch
 }
 
@@ -715,7 +738,37 @@ async fn metadata_fetch_for_series(
             series: None,
         });
     };
-    let result = fetch_online_metadata(&state.http, &series.title, Some(&series.path), series.is_nsfw).await;
+    if series.metadata_manual && !force {
+        return Ok(FetchSeriesMetadataResult {
+            ok: false,
+            source: series.metadata_source.clone(),
+            matched_title: Some(series.title.clone()),
+            metadata: None,
+            message: Some("Manually edited metadata preserved.".to_string()),
+            series: Some(series),
+        });
+    }
+
+    let codes = crate::metadata::extract_gallery_codes(&series.title);
+    let cache_key = if !codes.is_empty() {
+        format!("code:{}", codes.join(","))
+    } else {
+        let (q, _) = crate::metadata::clean_search_query(&series.title);
+        format!("title:{}", q.to_lowercase())
+    };
+    let result = if !force {
+        if let Some(cached) = state.db.get_cached_metadata(&cache_key) {
+            cached
+        } else {
+            let fresh = fetch_online_metadata(&state.http, &series.title, Some(&series.path), series.is_nsfw).await;
+            state.db.put_cached_metadata(&cache_key, &fresh);
+            fresh
+        }
+    } else {
+        let fresh = fetch_online_metadata(&state.http, &series.title, Some(&series.path), series.is_nsfw).await;
+        state.db.put_cached_metadata(&cache_key, &fresh);
+        fresh
+    };
     state.db.set_series_metadata_fetched(series_id, true);
 
     let mut updated_series = None;
@@ -723,9 +776,25 @@ async fn metadata_fetch_for_series(
         let patch = merge_fetched_metadata(&series, incoming, force);
         if !patch_is_empty(&patch) {
             state.db.update_series_metadata(series_id, &patch);
-            if !silent {
-                emit_library_changed(&app);
+        }
+        // Cache online cover image if the series does not have a valid local/custom cover yet
+        let cover_missing = !series.custom_cover
+            && !series.cover_path.as_deref().is_some_and(|p| Path::new(p).exists());
+        if cover_missing {
+            if let Some(url) = result.cover_url.as_deref() {
+                if let Ok(resp) = state.http.get(url).timeout(Duration::from_secs(10)).send().await {
+                    if let Ok(bytes) = resp.bytes().await {
+                        let cache = state.cache.clone();
+                        let cover_key = format!("series-online-cover:{series_id}");
+                        if let Ok(Some(saved)) = blocking(move || cache.save_cover_from_buffer(&cover_key, &bytes, 520)).await {
+                            state.db.update_series_cover(series_id, Some(&saved), false);
+                        }
+                    }
+                }
             }
+        }
+        if !silent {
+            emit_library_changed(&app);
         }
         updated_series = state.db.get_series_by_id(series_id);
     }
@@ -742,6 +811,11 @@ async fn metadata_fetch_for_series(
 #[tauri::command]
 fn metadata_reset_missing(state: State<'_, AppState>) {
     state.db.reset_missing_metadata_fetched();
+}
+
+#[tauri::command]
+fn scan_get_reports(state: State<'_, AppState>, limit: Option<usize>) -> Vec<ScanReport> {
+    state.db.get_scan_reports(limit.unwrap_or(10))
 }
 
 #[tauri::command]
@@ -1775,6 +1849,7 @@ pub fn run() {
             metadata_preview,
             metadata_fetch_for_series,
             metadata_reset_missing,
+            scan_get_reports,
             series_set_chapters_checked,
             series_reset_missing_chapters_checked,
             series_set_cover_from_file,

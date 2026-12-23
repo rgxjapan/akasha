@@ -552,8 +552,20 @@ static RE_FN_CH: Lazy<Regex> = Lazy::new(|| {
 static RE_FN_NUM_PAIR: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"^(\d{1,4}(?:\.\d+)?)[-_](\d{1,4})$").unwrap()
 });
-static RE_PURE_NUM_LABEL: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\d{1,4}(?:\.\d+)?$").unwrap());
-static RE_PAREN_GROUP: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\d{1,4}(?:\.\d+)?)\s*\((\d+)\)$").unwrap());
+static RE_PURE_NUM_LABEL: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\d{1,5}(?:\.\d+)?$").unwrap());
+static RE_PAREN_GROUP: Lazy<Regex> = Lazy::new(|| Regex::new(r"^(\d{1,5}(?:\.\d+)?)\s*\((\d{1,5})\)$").unwrap());
+static RE_OS_COPY_SUFFIX: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:\s*-\s*copy(?:\s*\(\d+\))?|\s*\(copy(?:\s+\d+)?\))+$").unwrap()
+});
+
+fn strip_os_copy_suffix(stem: &str) -> &str {
+    let trimmed = stem.trim();
+    if let Some(m) = RE_OS_COPY_SUFFIX.find(trimmed) {
+        trimmed[..m.start()].trim_end()
+    } else {
+        trimmed
+    }
+}
 
 fn normalize_chapter_label(raw: &str) -> String {
     let cleaned = RE_WS.replace_all(&raw.replace('_', " "), " ").trim().to_string();
@@ -585,6 +597,10 @@ fn file_stem(page_path: &str) -> &str {
     }
 }
 
+fn clean_page_stem(page_path: &str) -> &str {
+    strip_os_copy_suffix(file_stem(page_path))
+}
+
 struct FilenameKey {
     key: String,
     title: String,
@@ -594,7 +610,7 @@ struct FilenameKey {
 
 /// Explicit chapter tokens in a page file name: ch01_001, ch. 2 - 03, chapter_03_p01, v01c02_004, ep02-01
 fn extract_filename_chapter_key(page_path: &str) -> Option<FilenameKey> {
-    let stem = file_stem(page_path);
+    let stem = clean_page_stem(page_path);
     if let Some(c) = RE_FN_VOL_CH.captures(stem) {
         let vol: f64 = c.get(1)?.as_str().parse().ok()?;
         let ch: f64 = c.get(2)?.as_str().parse().ok()?;
@@ -649,15 +665,17 @@ fn keys_are_unique(groups: &[Group]) -> bool {
     unique.len() == groups.len()
 }
 
-/// Detects whether one archive's sorted page list bundles several chapters, via subfolders
-/// ("Chapter 01/001.jpg"), filename prefixes ("ch01_001.jpg") or batch numbering ("001 (1).jpg").
-/// Returns None when the archive looks like a single chapter.
+/// Detects whether one archive or folder's sorted page list bundles several chapters, via
+/// subfolders ("Chapter 01/001.jpg"), parenthesized chapter+page ("01 (1).jpg", "001 (1).jpg"),
+/// or explicit filename prefixes ("ch01_001.jpg").
+/// Pure sequential pages ("001.jpg", "01.jpg", "1.jpg") and ambiguous layouts always return None
+/// (one single chapter).
 pub fn detect_chapters_in_page_list(pages: &[String]) -> Option<Vec<VirtualChapterSlice>> {
-    if pages.len() < 4 {
+    if pages.len() < 2 {
         return None;
     }
 
-    // Strategy A: subfolder grouping inside the archive
+    // Strategy A: subfolder grouping inside the archive / folder
     let norm_dirs: Vec<Vec<&str>> = pages
         .iter()
         .map(|p| {
@@ -692,12 +710,12 @@ pub fn detect_chapters_in_page_list(pages: &[String]) -> Option<Vec<VirtualChapt
             .collect();
         let groups = group_runs(rel_keys.iter().enumerate().map(|(i, k)| (i, k.as_str())));
 
-        // Ignore single-page folders (cover / credits); folders must not repeat out of order.
         let substantive = groups.iter().filter(|g| g.end - g.start >= 2).count();
-        if substantive >= 2 && keys_are_unique(&groups) {
+        let min_len = if substantive >= 2 { 2 } else { 1 };
+        if groups.len() >= 2 && keys_are_unique(&groups) {
             let slices: Vec<VirtualChapterSlice> = groups
                 .iter()
-                .filter(|g| g.end - g.start >= 2)
+                .filter(|g| g.end - g.start >= min_len)
                 .map(|g| {
                     let label = if g.key.is_empty() {
                         "Prologue / Cover".to_string()
@@ -722,21 +740,61 @@ pub fn detect_chapters_in_page_list(pages: &[String]) -> Option<Vec<VirtualChapt
         }
     }
 
-    // Strategy B: filename chapter prefixes inside a flat archive (ch01_001.jpg, ch02_001.jpg)
+    // Guard: pure sequential page numbers ("001.jpg", "01.jpg", "1.jpg") are ALWAYS one chapter.
+    let pure_seq_count = pages
+        .iter()
+        .filter(|p| RE_PURE_NUM_LABEL.is_match(clean_page_stem(p)))
+        .count();
+    if pure_seq_count * 10 >= pages.len() * 6 {
+        return None;
+    }
+
+    // Strategy B: batch-numbered chapter+page pairs, e.g. "01 (1).jpg", "001 (2).webp", "02 (1).jpg"
+    let paren: Vec<Option<f64>> = pages
+        .iter()
+        .map(|p| {
+            RE_PAREN_GROUP
+                .captures(clean_page_stem(p))
+                .and_then(|c| c.get(1))
+                .and_then(|m| m.as_str().parse::<f64>().ok())
+        })
+        .collect();
+    let paren_matched = paren.iter().filter(|m| m.is_some()).count();
+    if paren_matched >= 2 && paren_matched * 10 >= pages.len() * 8 {
+        let keys: Vec<Option<String>> = paren.iter().map(|m| m.map(fmt_num)).collect();
+        let groups = group_runs(keys.iter().enumerate().filter_map(|(i, k)| k.as_deref().map(|k| (i, k))));
+        if groups.len() >= 2 && keys_are_unique(&groups) {
+            return Some(
+                groups
+                    .iter()
+                    .map(|g| VirtualChapterSlice {
+                        sub_key: format!("num:{}", g.key),
+                        title: format!("Chapter {}", g.key),
+                        number: paren[g.start],
+                        volume: None,
+                        page_start: g.start as i64,
+                        page_end: g.end as i64,
+                        page_count: (g.end - g.start) as i64,
+                    })
+                    .collect(),
+            );
+        }
+    }
+
+    // Strategy C: explicit filename chapter prefixes inside a flat archive (ch01_001.jpg, ch02_001.jpg)
     let extracted: Vec<Option<FilenameKey>> = pages.iter().map(|p| extract_filename_chapter_key(p)).collect();
     let matched = extracted.iter().filter(|e| e.is_some()).count();
-    if matched >= 4.max(pages.len() * 7 / 10) {
+    if matched >= 2 && matched * 10 >= pages.len() * 7 {
         let groups = group_runs(
             extracted
                 .iter()
                 .enumerate()
                 .filter_map(|(i, e)| e.as_ref().map(|k| (i, k.key.as_str()))),
         );
-        if groups.iter().filter(|g| g.end - g.start >= 2).count() >= 2 && keys_are_unique(&groups) {
+        if groups.len() >= 2 && keys_are_unique(&groups) {
             return Some(
                 groups
                     .iter()
-                    .filter(|g| g.end - g.start >= 2)
                     .filter_map(|g| {
                         let info = extracted[g.start].as_ref()?;
                         Some(VirtualChapterSlice {
@@ -748,39 +806,6 @@ pub fn detect_chapters_in_page_list(pages: &[String]) -> Option<Vec<VirtualChapt
                             page_end: g.end as i64,
                             page_count: (g.end - g.start) as i64,
                         })
-                    })
-                    .collect(),
-            );
-        }
-    }
-
-    // Strategy C: batch-numbered group prefixes, e.g. "001 (1).webp", "001 (2).webp", "002 (1).webp"
-    let paren: Vec<Option<f64>> = pages
-        .iter()
-        .map(|p| {
-            RE_PAREN_GROUP
-                .captures(file_stem(p))
-                .and_then(|c| c.get(1))
-                .and_then(|m| m.as_str().parse::<f64>().ok())
-        })
-        .collect();
-    let paren_matched = paren.iter().filter(|m| m.is_some()).count();
-    if paren_matched >= 4.max(pages.len() * 8 / 10) {
-        let keys: Vec<Option<String>> = paren.iter().map(|m| m.map(fmt_num)).collect();
-        let groups = group_runs(keys.iter().enumerate().filter_map(|(i, k)| k.as_deref().map(|k| (i, k))));
-        if groups.iter().filter(|g| g.end - g.start >= 2).count() >= 2 && keys_are_unique(&groups) {
-            return Some(
-                groups
-                    .iter()
-                    .filter(|g| g.end - g.start >= 2)
-                    .map(|g| VirtualChapterSlice {
-                        sub_key: format!("num:{}", g.key),
-                        title: format!("Chapter {}", g.key),
-                        number: paren[g.start],
-                        volume: None,
-                        page_start: g.start as i64,
-                        page_end: g.end as i64,
-                        page_count: (g.end - g.start) as i64,
                     })
                     .collect(),
             );
@@ -866,8 +891,18 @@ mod tests {
         let pages = names(&["001 (1).jpg", "001 (2).jpg", "002 (1).jpg", "002 (2).jpg"]);
         let slices = detect_chapters_in_page_list(&pages).expect("two chapters");
         assert_eq!(slices[1].sub_key, "num:2");
+
+        // 2-digit chapters with OS duplicate suffix
+        let copy_pages = names(&["01 (1).jpg", "01 (2) - Copy.jpg", "02 (1).jpg", "02 (2).jpg"]);
+        let copy_slices = detect_chapters_in_page_list(&copy_pages).expect("two chapters with copy suffix");
+        assert_eq!(copy_slices.len(), 2);
+        assert_eq!((copy_slices[0].number, copy_slices[1].number), (Some(1.0), Some(2.0)));
+
+        // Sequential pages (padded and unpadded) are ALWAYS one single chapter
         let single = names(&["001.jpg", "002.jpg", "003.jpg", "004.jpg", "005.jpg"]);
         assert!(detect_chapters_in_page_list(&single).is_none());
+        let unpadded = names(&["1.jpg", "2.jpg", "3.jpg", "5.jpg"]);
+        assert!(detect_chapters_in_page_list(&unpadded).is_none());
     }
 
     #[test]

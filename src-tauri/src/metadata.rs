@@ -27,8 +27,8 @@ static RE_EDITION_WORDS: Lazy<Regex> = Lazy::new(|| {
 });
 static RE_HASH_CH: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?i)(?:^|\s)#\d+(?:\s*-\s*\d+)?\b").unwrap());
 static RE_CODE_ONLY: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[\s\[\]()&#,+\-_0-9]+$").unwrap());
-static RE_CODE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(\d{5,7})\b").unwrap());
-static RE_BRACKET_CODE: Lazy<Regex> = Lazy::new(|| Regex::new(r"[\[(](\d{5,7})[\])]").unwrap());
+static RE_CODE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\b(\d{4,8})\b").unwrap());
+static RE_BRACKET_CODE: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?:[\[(#](\d{4,8})[\])]?|#(\d{4,8})\b)").unwrap());
 static RE_WORD_START: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?-u:\b)[a-z]").unwrap());
 static RE_LOOKS_ADULT: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?i)\b(doujin|doujins|hentai|nsfw|r-?18)\b|\b18\+").unwrap());
@@ -70,28 +70,61 @@ pub fn clean_search_query(raw_title: &str) -> (String, String) {
     (if query.is_empty() { full_clean.clone() } else { query }, full_clean)
 }
 
-/// Extracts 5-7 digit numeric gallery codes from a title or file name
-/// ("313521" -> ["313521"], "473755 & 506935" -> both, "Some Title [313521]" -> ["313521"]).
+/// Extracts 4–8 digit numeric gallery codes from a title or file name
+/// ("313521" -> ["313521"], "1234" -> ["1234"], "12345678" -> ["12345678"],
+/// "473755 & 506935" -> both, "Some Title [313521]" -> ["313521"]).
+/// Publication years like "My Manga (2024)" are excluded unless code-only.
 pub fn extract_gallery_codes(title: &str) -> Vec<String> {
     let replaced = RE_MEDIA_EXT.replace(title, "");
     let cleaned = replaced.trim();
-    let codes: Vec<String> = if RE_CODE_ONLY.is_match(cleaned) {
+    let is_code_only = RE_CODE_ONLY.is_match(cleaned);
+    let mut codes: Vec<String> = if is_code_only {
         RE_CODE.captures_iter(cleaned).map(|c| c[1].to_string()).collect()
     } else {
-        RE_BRACKET_CODE.captures_iter(cleaned).map(|c| c[1].to_string()).collect()
+        RE_BRACKET_CODE
+            .captures_iter(cleaned)
+            .filter_map(|c| c.get(1).or_else(|| c.get(2)).map(|m| m.as_str().to_string()))
+            .filter(|code| {
+                // Avoid mistaking "(2024)" in "Manga Title (2024)" for a 4-digit gallery ID
+                if code.len() == 4 {
+                    if let Ok(y) = code.parse::<i64>() {
+                        if (1970..=2035).contains(&y) && cleaned.contains(&format!("({code})")) {
+                            return false;
+                        }
+                    }
+                }
+                true
+            })
+            .collect()
     };
+    if codes.is_empty() {
+        // Also match standalone 5-8 digit IDs unless preceded by Chapter/Vol/Episode/Page markers
+        for cap in RE_CODE.captures_iter(cleaned) {
+            let m = cap.get(1).unwrap();
+            let prefix = cleaned[..m.start()].trim_end().to_lowercase();
+            let is_ch_num = ["ch", "ch.", "chap", "chapter", "vol", "vol.", "volume", "ep", "ep.", "episode", "page", "p"]
+                .iter()
+                .any(|w| prefix.ends_with(w));
+            if m.as_str().len() >= 5 && !is_ch_num {
+                codes.push(m.as_str().to_string());
+            }
+        }
+    }
     unique_in_order(codes).into_iter().take(4).collect()
 }
 
 struct GalleryInfo {
     id: i64,
     display_title: String,
+    alt_titles: Vec<String>,
     artists: Vec<String>,
     groups: Vec<String>,
     parodies: Vec<String>,
+    characters: Vec<String>,
     categories: Vec<String>,
     languages: Vec<String>,
     tags: Vec<String>,
+    cover_url: Option<String>,
     year: Option<i64>,
     pages: i64,
 }
@@ -120,12 +153,33 @@ fn parse_gallery(g: &Value) -> Option<GalleryInfo> {
             .collect()
     };
     let title_of = |key: &str| g.pointer(&format!("/title/{key}")).and_then(Value::as_str).filter(|s| !s.is_empty());
-    let raw_title = title_of("pretty")
-        .or_else(|| title_of("english"))
-        .or_else(|| title_of("japanese"))
-        .map(str::to_string)
+    let pretty = title_of("pretty").map(str::to_string);
+    let english = title_of("english").map(str::to_string);
+    let japanese = title_of("japanese").map(str::to_string);
+    let raw_title = pretty
+        .clone()
+        .or_else(|| english.clone())
+        .or_else(|| japanese.clone())
         .unwrap_or_else(|| format!("#{id}"));
     let cleaned = clean_gallery_title(&raw_title);
+    let display_title = if cleaned.is_empty() { raw_title } else { cleaned };
+    let alt_titles = unique_in_order(
+        [english, japanese, pretty]
+            .into_iter()
+            .flatten()
+            .filter(|t| !t.eq_ignore_ascii_case(&display_title)),
+    );
+    let cover_url = g
+        .get("cover")
+        .and_then(Value::as_str)
+        .or_else(|| g.get("thumbnail").and_then(Value::as_str))
+        .map(|s| {
+            if s.starts_with("http") {
+                s.to_string()
+            } else {
+                format!("https://t3.nhentai.net/{}", s.trim_start_matches('/'))
+            }
+        });
     let year = g
         .get("upload_date")
         .and_then(Value::as_i64)
@@ -135,13 +189,16 @@ fn parse_gallery(g: &Value) -> Option<GalleryInfo> {
     let cap = |v: Vec<String>| -> Vec<String> { v.iter().map(|s| capitalize_words(s)).collect() };
     Some(GalleryInfo {
         id,
-        display_title: if cleaned.is_empty() { raw_title } else { cleaned },
+        display_title,
+        alt_titles,
         artists: cap(by_type("artist")),
         groups: cap(by_type("group")),
         parodies: cap(by_type("parody").into_iter().filter(|p| p != "original").collect()),
+        characters: cap(by_type("character")),
         categories: cap(by_type("category")),
         languages: cap(by_type("language").into_iter().filter(|l| l != "translated").collect()),
         tags: cap(by_type("tag").into_iter().take(18).collect()),
+        cover_url,
         year,
         pages: g.get("num_pages").and_then(Value::as_i64).unwrap_or(0),
     })
@@ -202,25 +259,38 @@ fn ok_result(source: &str, matched_title: String, metadata: SeriesMetadataUpdate
     MetadataPreviewResult {
         ok: true,
         source: Some(source.to_string()),
+        external_id: metadata.external_id.clone(),
         matched_title: Some(matched_title),
+        cover_url: None,
         metadata: Some(metadata),
         message: None,
     }
 }
 
 fn failure(message: String) -> MetadataPreviewResult {
-    MetadataPreviewResult { ok: false, source: None, matched_title: None, metadata: None, message: Some(message) }
+    MetadataPreviewResult {
+        ok: false,
+        source: None,
+        external_id: None,
+        matched_title: None,
+        cover_url: None,
+        metadata: None,
+        message: Some(message),
+    }
 }
 
 async fn fetch_gallery(http: &Client, code: &str) -> Option<Value> {
-    get_json(http, &format!("{GALLERY_API}/galleries/{code}"), TIMEOUT_MS, 0).await
+    get_json(http, &format!("{GALLERY_API}/galleries/{code}"), TIMEOUT_MS, 1).await
 }
 
 async fn lookup_gallery_codes(http: &Client, codes: &[String]) -> Option<MetadataPreviewResult> {
     let mut results: Vec<GalleryInfo> = Vec::new();
     for code in codes {
+        let Ok(expected_id) = code.parse::<i64>() else { continue };
         if let Some(info) = fetch_gallery(http, code).await.as_ref().and_then(parse_gallery) {
-            results.push(info);
+            if info.id == expected_id {
+                results.push(info);
+            }
         }
     }
     let first = results.first()?;
@@ -231,13 +301,16 @@ async fn lookup_gallery_codes(http: &Client, codes: &[String]) -> Option<Metadat
         .take(8)
         .collect();
     let tags: Vec<String> = unique_in_order(results.iter().flat_map(|r| r.tags.iter().cloned())).into_iter().take(18).collect();
+    let alt_titles = unique_in_order(results.iter().flat_map(|r| r.alt_titles.iter().cloned()));
+    let characters = unique_in_order(results.iter().flat_map(|r| r.characters.iter().cloned()));
+    let language = unique_in_order(results.iter().flat_map(|r| r.languages.iter().cloned())).join(", ");
     let display_title = if results.len() == 1 {
         first.display_title.clone()
     } else {
         results.iter().map(|r| r.display_title.as_str()).collect::<Vec<_>>().join(" & ")
     };
 
-    Some(ok_result(
+    let mut res = ok_result(
         "nhentai",
         display_title.clone(),
         SeriesMetadataUpdate {
@@ -252,9 +325,17 @@ async fn lookup_gallery_codes(http: &Client, codes: &[String]) -> Option<Metadat
             tags: Some(tags),
             is_nsfw: Some(true),
             reading_direction: Some(Some("rtl".to_string())),
+            metadata_source: Some("nhentai".to_string()),
+            external_id: Some(first.id.to_string()),
+            alt_titles: Some(alt_titles),
+            characters: Some(characters),
+            language: Some(language),
             ..Default::default()
         },
-    ))
+    );
+    res.cover_url = first.cover_url.clone();
+    res.external_id = Some(first.id.to_string());
+    Some(res)
 }
 
 async fn search_gallery_by_title(http: &Client, query: &str, full_clean: &str) -> Option<MetadataPreviewResult> {
@@ -633,40 +714,46 @@ pub async fn fetch_online_metadata(http: &Client, title: &str, file_path: Option
     let has_synopsis = |r: &MetadataPreviewResult| {
         r.metadata.as_ref().and_then(|m| m.synopsis.as_deref()).is_some_and(|s| !s.is_empty())
     };
-    let strong = |r: &MetadataPreviewResult| {
-        has_synopsis(r) && title_similarity(&query, r.matched_title.as_deref().unwrap_or("")) >= 0.72
+    let score_of = |r: &MetadataPreviewResult| -> f64 {
+        let mut best = title_similarity(&query, r.matched_title.as_deref().unwrap_or(""));
+        if let Some(alts) = r.metadata.as_ref().and_then(|m| m.alt_titles.as_ref()) {
+            for a in alts {
+                best = best.max(title_similarity(&query, a));
+                best = best.max(title_similarity(&full_clean, a));
+            }
+        }
+        best
     };
 
-    // AniList first for official manga synopses, then MangaDex, then ComicK
-    let al = search_anilist(http, &query).await;
-    if let Some(r) = al.as_ref().filter(|r| strong(r)) {
-        return r.clone();
-    }
-    let md = search_mangadex(http, &query).await;
-    if let Some(r) = md.as_ref().filter(|r| strong(r)) {
-        return r.clone();
-    }
-    let ck = search_comick(http, &query).await;
-    if let Some(r) = ck.as_ref().filter(|r| strong(r)) {
-        return r.clone();
+    // Query AniList, MangaDex, and ComicK in parallel for fast identification
+    let (al, md, ck) = tokio::join!(
+        search_anilist(http, &query),
+        search_mangadex(http, &query),
+        search_comick(http, &query),
+    );
+
+    for cand in [&al, &md, &ck] {
+        if let Some(r) = cand.as_ref() {
+            if has_synopsis(r) && score_of(r) >= 0.72 {
+                return r.clone();
+            }
+        }
     }
     if looks_adult {
         if let Some(found) = search_gallery_by_title(http, &query, &full_clean).await {
-            return found;
+            if score_of(&found) >= 0.70 {
+                return found;
+            }
         }
     }
 
-    // Weaker-but-valid matches
-    if let Some(r) = al.as_ref().filter(|r| has_synopsis(r)) {
-        return r.clone();
+    // Confidence guard: only accept fallback results if title similarity is >= 0.65 (avoid misidentification)
+    for cand in [al, md, ck].into_iter().flatten() {
+        if score_of(&cand) >= 0.65 {
+            return cand;
+        }
     }
-    if let Some(r) = md.as_ref().filter(|r| has_synopsis(r)) {
-        return r.clone();
-    }
-    if let Some(r) = ck.as_ref().filter(|r| has_synopsis(r)) {
-        return r.clone();
-    }
-    al.or(md).or(ck).unwrap_or_else(|| failure(format!("No online match found for \"{query}\".")))
+    failure(format!("No confident online match found for \"{query}\"."))
 }
 
 #[cfg(test)]
@@ -676,8 +763,11 @@ mod tests {
     #[test]
     fn gallery_codes() {
         assert_eq!(extract_gallery_codes("313521"), vec!["313521"]);
+        assert_eq!(extract_gallery_codes("1234.zip"), vec!["1234"]);
+        assert_eq!(extract_gallery_codes("12345678"), vec!["12345678"]);
         assert_eq!(extract_gallery_codes("473755 & 506935.pdf"), vec!["473755", "506935"]);
         assert_eq!(extract_gallery_codes("Some Title [313521]"), vec!["313521"]);
+        assert!(extract_gallery_codes("My Manga (2024)").is_empty());
         assert!(extract_gallery_codes("Chapter 12345 of something").is_empty());
         assert!(extract_gallery_codes("Kurogane Horizon").is_empty());
         assert!(is_code_only_title(" 313521 "));
