@@ -105,6 +105,7 @@ export function initAkashaBridge(): void {
     removeLibrary: (id) => invoke('libraries_remove', { id }),
     scanAllLibraries: (forceCovers = false) => invoke('libraries_scan_all', { forceCovers }),
     scanLibrary: (id, forceCovers = false) => invoke('libraries_scan_one', { id, forceCovers }),
+    getScanReports: (limit = 10) => invoke('scan_get_reports', { limit }),
     addDemoLibrary: () => invoke('libraries_add_demo'),
     removeDemoLibrary: () => invoke('libraries_remove_demo'),
 
