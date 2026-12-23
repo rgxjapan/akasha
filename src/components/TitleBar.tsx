@@ -174,24 +174,12 @@ export function TitleBar() {
           className="icon-btn icon-btn-sm"
           onClick={appMode === 'online' ? toggleShowOnlineNsfw : toggleShowNsfw}
           title={
-            appMode === 'online'
-              ? showOnlineNsfw
-                ? 'Online NSFW: On (click to hide 18+ results)'
-                : 'Online NSFW: Off (click to show 18+ results)'
-              : showNsfw
-                ? `Hide local NSFW content${nsfwCount > 0 ? ` (${nsfwCount})` : ''}`
-                : `Show local NSFW content${nsfwCount > 0 ? ` (${nsfwCount} hidden)` : ''}`
+            activeNsfwVisible
+              ? `NSFW: On · Click to hide 18+ content across Local & Online${nsfwCount > 0 ? ` (${nsfwCount} local)` : ''}`
+              : `NSFW: Off · Click to show 18+ content across Local & Online${nsfwCount > 0 ? ` (${nsfwCount} local hidden)` : ''}`
           }
-          aria-label={appMode === 'online' ? 'Toggle online NSFW' : 'Toggle local NSFW'}
-          style={
-            appMode === 'online'
-              ? showOnlineNsfw
-                ? { color: '#FB7185' }
-                : undefined
-              : !showNsfw
-                ? { color: '#FB7185' }
-                : undefined
-          }
+          aria-label="Toggle NSFW content (Local & Online)"
+          style={!activeNsfwVisible ? { color: '#FB7185' } : undefined}
         >
           {activeNsfwVisible ? <Eye size={15} /> : <EyeOff size={15} />}
         </button>

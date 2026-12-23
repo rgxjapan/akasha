@@ -1159,24 +1159,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const toggleShowNsfw = useCallback(async () => {
     const next = !(settings?.showNsfw ?? true);
-    await updateSettings({ showNsfw: next });
+    await updateSettings({ showNsfw: next, showOnlineNsfw: next });
     toast(
       next
-        ? 'Local NSFW content visible'
-        : nsfwCount > 0
-          ? `Local NSFW content hidden (${nsfwCount} ${nsfwCount === 1 ? 'series' : 'series'})`
-          : 'Local NSFW content hidden',
+        ? 'NSFW content visible (Local & Online)'
+        : 'NSFW content hidden (Local & Online)',
       'info'
     );
-  }, [settings?.showNsfw, updateSettings, toast, nsfwCount]);
+  }, [settings?.showNsfw, updateSettings, toast]);
 
   const toggleShowOnlineNsfw = useCallback(async () => {
     const next = !(settings?.showOnlineNsfw ?? false);
-    await updateSettings({ showOnlineNsfw: next });
+    await updateSettings({ showNsfw: next, showOnlineNsfw: next });
     toast(
       next
-        ? 'Online NSFW enabled (18+ results shown)'
-        : 'Online NSFW hidden (safe & suggestive only)',
+        ? 'NSFW content visible (Local & Online)'
+        : 'NSFW content hidden (Local & Online)',
       'info'
     );
   }, [settings?.showOnlineNsfw, updateSettings, toast]);
