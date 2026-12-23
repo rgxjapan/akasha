@@ -1,0 +1,165 @@
+name: Release Akasha (Windows 11 & Windows 10)
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v6.5.0 or v6.5.0-win10)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release-win11:
+    if: ${{ !endsWith(github.ref_name, '-win10') && (github.event_name != 'workflow_dispatch' || !endsWith(inputs.tag, '-win10')) }}
+    runs-on: windows-latest
+    steps:
+      - name: Checkout tagged commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & build renderer
+        run: |
+          npm run typecheck
+          npm run build:renderer
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      - name: Build, sign & publish Windows 11 Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          releaseName: Akasha ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          releaseBody: 'Windows 11 release (`main` branch). Existing v6.3.0+ Windows 11 users will auto-update inside Akasha.'
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true
+
+  release-win10:
+    runs-on: windows-latest
+    steps:
+      - name: Resolve tag & version
+        id: meta
+        shell: pwsh
+        run: |
+          $rawTag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $baseTag = $rawTag -replace '-win10$', ''
+          $win10Tag = "$baseTag-win10"
+          $ver = $baseTag.TrimStart('v')
+          "win10_tag=$win10Tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Checkout win10 branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ endsWith(github.ref_name, '-win10') && github.ref_name || 'win10' }}
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & build renderer
+        run: |
+          npm run typecheck
+          npm run build:renderer
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test --lib
+
+      - name: Build & sign Windows 10 NSIS installer
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          $tag = "${{ steps.meta.outputs.win10_tag }}"
+          npm run tauri:build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $srcExe = Get-ChildItem "src-tauri\target\release\bundle\nsis\*_x64-setup.exe" | Select-Object -First 1
+          $outExe = "src-tauri\target\release\bundle\nsis\Akasha_${ver}_win10_x64-setup.exe"
+          Copy-Item -Force $srcExe.FullName $outExe
+          npx tauri signer sign $outExe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $sig = (Get-Content -Raw "$outExe.sig").Trim()
+          $json = @{
+            version = $ver
+            notes = "Akasha $tag (Windows 10 Edition)"
+            pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{
+              "windows-x86_64" = @{
+                signature = $sig
+                url = "https://github.com/rgxjapan/akasha/releases/download/$tag/Akasha_${ver}_win10_x64-setup.exe"
+              }
+            }
+          } | ConvertTo-Json -Depth 4
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "latest.json"), $json)
+
+      - name: Update win10 latest.json on win10 branch
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest.json
+          git diff --cached --quiet || (git commit -m "chore(win10): update latest.json for ${{ steps.meta.outputs.win10_tag }}" && git push origin HEAD:win10)
+
+      - name: Publish Windows 10 GitHub Release
+        uses: softprops/action-gh-release@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ steps.meta.outputs.win10_tag }}
+          target_commitish: win10
+          name: Akasha ${{ steps.meta.outputs.win10_tag }} (Windows 10 Edition)
+          prerelease: true
+          body: |
+            Dedicated Windows 10 / 8.1 Metro Edition (`win10` branch).
+            Download **Akasha_${{ steps.meta.outputs.version }}_win10_x64-setup.exe** if you are on Windows 10.
+          files: |
+            src-tauri/target/release/bundle/nsis/Akasha_*_win10_x64-setup.exe
+            src-tauri/target/release/bundle/nsis/Akasha_*_win10_x64-setup.exe.sig
+            USER_GUIDE.md
