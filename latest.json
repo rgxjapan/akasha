@@ -1,11 +1,11 @@
 {
-  "notes": "Akasha v6.5.0-win10 (Windows 10 Edition)",
-  "pub_date": "2026-12-23T20:14:10Z",
   "platforms": {
     "windows-x86_64": {
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3ZWOHhQZXZ1YXE0WW8wZDFBODJmT0Iwb2xIRVFGNysrbTVjcGtwaVZsZzBzSUpvOVJWTkZES0dDUktmWitjSmFNK0dwTE1lK3ZranNuUEF1UmNNb1ZxdVlMbml0dlFvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDU2ODUwCWZpbGU6QWthc2hhXzYuNS4wX3dpbjEwX3g2NC1zZXR1cC5leGUKOGhMUGd5WWtNeld4NjFGOTZQOGlQQmE1bEFhbVk0eVFzNHV2d3BZVDlJOVdIZVFIRjgzVzJZMU1TcjlrTWFkMFp6MlR1ejZaUnVuQW1RUUJoaFJzQWc9PQo=",
-      "url": "https://github.com/rgxjapan/akasha/releases/download/v6.5.0-win10/Akasha_6.5.0_win10_x64-setup.exe"
+      "url": "https://github.com/rgxjapan/akasha/releases/download/v6.5.0-win10/Akasha_6.5.0_win10_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVRU3ZWOHhQZXZ1YXNrdmpYWGV3UXZkM2FOeUN3N1AzaFpqR2VTWktuc2p6UFIwQlR4S3hZbDIvQURzRzZzcXl1NXJhbkJCc2FQanVLYyt4M0MyZ1dmTmc2c2pDRVNvcHdnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MDU5MzE4CWZpbGU6QWthc2hhXzYuNS4wX3dpbjEwX3g2NC1zZXR1cC5leGUKeWY4eEZ3VHc3aXVtT0FtaDRjRWVQVU1rbW9MajRZTnRjNTFkYXFwZTJDR2NZR0pwZ3M5djZMVXVCamMrbjY5cS9uZ29ha1M3bFZTVDQxR2pCYWo1RFE9PQo="
     }
   },
-  "version": "6.5.0"
+  "version": "6.5.0",
+  "pub_date": "2026-12-23T20:55:18Z",
+  "notes": "Akasha v6.5.0-win10 (Windows 10 Edition)"
 }
