@@ -283,7 +283,8 @@ img {
 .titlebar-search:focus {
   background: var(--bg-input-focus);
   border-color: var(--border-subtle);
-  border-bottom: 2px solid var(--accent);
+  border-bottom-color: var(--accent);
+  box-shadow: inset 0 -1px 0 0 var(--accent);
 }
 
 .titlebar-search-clear {
@@ -646,7 +647,8 @@ img {
 .select:focus {
   background: var(--bg-input-focus);
   border-color: var(--border-card);
-  border-bottom: 2px solid var(--accent);
+  border-bottom-color: var(--accent);
+  box-shadow: inset 0 -1px 0 0 var(--accent);
 }
 
 .textarea {
@@ -951,7 +953,11 @@ img {
   height: 100%;
   object-fit: cover;
   display: block;
-  transition: transform 340ms var(--ease-fluent);
+  transition: transform 340ms var(--ease-fluent), opacity 220ms ease;
+}
+
+.series-poster-img.loading {
+  opacity: 0;
 }
 
 .series-card:hover .series-poster-img {
@@ -2098,14 +2104,94 @@ input[type='range']::-webkit-slider-thumb:hover {
 .modal-panel,
 .toast-item {
   backdrop-filter: blur(32px) saturate(180%) !important;
+  border: 1px solid var(--border-card);
   border-top-color: var(--border-highlight) !important;
 }
 
-/* 6. Subtle Top-Edge Specular Catch on Fluent 2 Cards */
+/* 6. Subtle Top-Edge Specular Catch on Fluent 2 Cards (Dark + Light Parity) */
 [data-theme='dark'] .series-card,
 [data-theme='dark'] .stat-card,
 [data-theme='dark'] .hero-banner,
 [data-theme='dark'] .detail-hero,
 [data-theme='dark'] .settings-card {
   border-top-color: rgba(255, 255, 255, 0.13);
+}
+
+[data-theme='light'] .stat-card,
+[data-theme='light'] .hero-banner,
+[data-theme='light'] .detail-hero,
+[data-theme='light'] .settings-card {
+  border-top-color: rgba(255, 255, 255, 0.85);
+}
+
+/* 7. WinUI 3 NavigationView Pill Entrance & Settings Category Drill-In */
+@keyframes win11NavPillIn {
+  from {
+    transform: translateY(-50%) scaleY(0.3);
+    opacity: 0;
+  }
+  to {
+    transform: translateY(-50%) scaleY(1);
+    opacity: 1;
+  }
+}
+
+.sidebar-item.active::before,
+.win11-settings-nav-item.active::before {
+  transform-origin: center;
+  animation: win11NavPillIn 160ms var(--ease-fluent);
+}
+
+.win11-settings-content {
+  animation: viewFadeIn 170ms var(--ease-fluent);
+}
+
+/* 8. Fluent 2 PointerDown Press Compression & Keyboard Focus Rings */
+.series-card:active .series-poster-wrap {
+  transform: translateY(-1px) scale(0.985);
+}
+
+.btn:active:not(:disabled),
+.reader-hud-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.sidebar-item:active,
+.win11-settings-nav-item:active {
+  transform: scale(0.985);
+}
+
+.series-card:focus-visible .series-poster-wrap,
+.sidebar-item:focus-visible,
+.win11-settings-nav-item:focus-visible,
+.reader-hud-btn:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 2px;
+}
+
+/* 10. Fluent 2 Text Selection & Additional Press States */
+::selection {
+  background: rgba(var(--accent-rgb), 0.35);
+  color: var(--text-primary);
+}
+
+.icon-btn:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.context-menu-item:active {
+  transform: scale(0.985);
+}
+
+/* 9. Respect Windows 11 "Animation effects" (prefers-reduced-motion) */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -19,9 +19,11 @@ export const SeriesCard = memo(function SeriesCard({ series, showProgress = true
   const { openSeries, openReader, toggleFavorite, openContextMenu, settings } = useApp();
   const img = coverUrl(series.coverPath);
   const [imgFailed, setImgFailed] = useState(false);
+  const [imgLoaded, setImgLoaded] = useState(false);
 
   useEffect(() => {
     setImgFailed(false);
+    setImgLoaded(false);
   }, [series.coverPath]);
 
   const progress = getSeriesProgressPct(series);
@@ -45,11 +47,17 @@ export const SeriesCard = memo(function SeriesCard({ series, showProgress = true
       <div className="series-poster-wrap">
         {img && !imgFailed ? (
           <img
-            className="series-poster-img"
+            ref={(el) => {
+              if (el && el.complete && el.naturalWidth > 0 && !imgLoaded) {
+                setImgLoaded(true);
+              }
+            }}
+            className={`series-poster-img ${imgLoaded ? 'loaded' : 'loading'}`}
             src={img}
             alt={series.title}
             loading="lazy"
             decoding="async"
+            onLoad={() => setImgLoaded(true)}
             onError={() => setImgFailed(true)}
           />
         ) : (

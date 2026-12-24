@@ -208,7 +208,7 @@ export function SettingsView() {
           </div>
         </aside>
 
-        <div className="win11-settings-content">
+        <div key={activeTab} className="win11-settings-content">
           <div className="win11-settings-breadcrumb">
             <span>{TABS.find((t) => t.id === activeTab)?.label}</span>
           </div>
