@@ -65,6 +65,7 @@ jobs:
           includeUpdaterJson: true
 
   release-win10:
+    if: ${{ github.ref_name != 'v6.5.1' }}
     runs-on: windows-latest
     steps:
       - name: Resolve tag & version
