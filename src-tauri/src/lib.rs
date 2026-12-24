@@ -153,7 +153,9 @@ fn apply_theme_source(window: &WebviewWindow, theme: &str) {
 fn apply_window_material(window: &WebviewWindow, is_dark: bool) {
     #[cfg(target_os = "windows")]
     {
-        let _ = window_vibrancy::apply_mica(window, Some(is_dark));
+        if window_vibrancy::apply_tabbed(window, Some(is_dark)).is_err() {
+            let _ = window_vibrancy::apply_mica(window, Some(is_dark));
+        }
     }
     #[cfg(not(target_os = "windows"))]
     let _ = (window, is_dark);
