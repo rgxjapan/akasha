@@ -664,3 +664,151 @@
   max-width: none;
   border-radius: 14px;
 }
+
+/* ==================== MATERIAL 3 BOTTOM SHEET & SWITCHES ==================== */
+.m3-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.56);
+  z-index: 250;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: fadeIn 140ms ease;
+}
+
+.m3-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: 82vh;
+  overflow-y: auto;
+  background: var(--m3-surface);
+  border-top-left-radius: 24px;
+  border-top-right-radius: 24px;
+  padding: 10px 16px calc(20px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--m3-outline);
+  box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.45);
+}
+
+.m3-sheet-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--m3-on-surface-var);
+  opacity: 0.4;
+  margin: 0 auto 14px;
+}
+
+.m3-sheet-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 13px 12px;
+  border-radius: 12px;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--m3-on-surface);
+  text-align: left;
+}
+
+.m3-sheet-item:active {
+  background: var(--m3-surface-high);
+}
+
+.m3-sheet-item.danger {
+  color: var(--m3-danger);
+}
+
+.m3-stats-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.m3-stat-pill {
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-outline);
+  border-radius: 14px;
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.m3-stat-val {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--m3-on-surface);
+}
+
+.m3-stat-lbl {
+  font-size: 11px;
+  color: var(--m3-on-surface-var);
+  margin-top: 2px;
+}
+
+.m3-switch {
+  position: relative;
+  width: 48px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--m3-surface-highest);
+  border: 1px solid var(--m3-outline);
+  flex-shrink: 0;
+  transition: background 150ms ease;
+}
+
+.m3-switch::after {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--m3-on-surface-var);
+  transition: transform 160ms ease, background 150ms ease;
+}
+
+.m3-switch.on {
+  background: var(--m3-primary);
+  border-color: var(--m3-primary);
+}
+
+.m3-switch.on::after {
+  transform: translateX(20px);
+  background: #ffffff;
+}
+
+.m3-range {
+  width: 120px;
+  accent-color: var(--m3-primary);
+}
+
+.m3-card-menu-btn {
+  position: absolute;
+  bottom: 6px;
+  right: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: rgba(15, 15, 22, 0.78);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+}
+
+[data-platform='android'] .download-queue-drawer {
+  right: 12px !important;
+  bottom: calc(82px + env(safe-area-inset-bottom)) !important;
+}
+
+[data-platform='android'] .reader-hud-top {
+  height: auto !important;
+  min-height: 48px;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px !important;
+}

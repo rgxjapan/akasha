@@ -22,6 +22,7 @@ export function DownloadQueueDrawer() {
 
   return (
     <div
+      className="download-queue-drawer"
       style={{
         position: 'fixed',
         right: 20,
