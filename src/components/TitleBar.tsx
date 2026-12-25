@@ -1,4 +1,4 @@
-import { Eye, EyeOff, FolderPlus, Globe, HardDrive, Loader2, Menu, Moon, RefreshCw, Search, Sun, X } from 'lucide-react';
+import { Eye, EyeOff, FolderPlus, Globe, HardDrive, Loader2, Menu, Moon, RefreshCw, Search, Smartphone, Sun, X } from 'lucide-react';
 import { useApp } from '@/context/AppContext';
 import appIcon from '../../resources/icon.png';
 
@@ -171,6 +171,14 @@ export function TitleBar() {
           style={!activeNsfwVisible ? { color: '#FB7185' } : undefined}
         >
           {activeNsfwVisible ? <Eye size={15} /> : <EyeOff size={15} />}
+        </button>
+        <button
+          className="icon-btn icon-btn-sm"
+          onClick={() => window.dispatchEvent(new Event('akasha:toggleMobilePreview'))}
+          title="Preview Android Mobile UI (412×915)"
+          aria-label="Preview Android Mobile UI"
+        >
+          <Smartphone size={15} />
         </button>
         <button
           className="icon-btn icon-btn-sm"

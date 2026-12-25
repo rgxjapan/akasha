@@ -45,6 +45,23 @@ export default function App() {
 
   const [draggingFiles, setDraggingFiles] = useState(false);
   const [availableUpdate, setAvailableUpdate] = useState<AppUpdate | null>(null);
+  const [previewMobile, setPreviewMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const qs = new URLSearchParams(window.location.search).get('mobile') === '1';
+    return qs || localStorage.getItem('akasha_mobile_preview') === '1';
+  });
+
+  useEffect(() => {
+    const onToggle = () => {
+      setPreviewMobile((prev) => {
+        const next = !prev;
+        localStorage.setItem('akasha_mobile_preview', next ? '1' : '0');
+        return next;
+      });
+    };
+    window.addEventListener('akasha:toggleMobilePreview', onToggle);
+    return () => window.removeEventListener('akasha:toggleMobilePreview', onToggle);
+  }, []);
 
   useEffect(() => {
     if (!ready) return;
@@ -128,6 +145,31 @@ export default function App() {
 
   if (isAndroid) {
     return <MobileApp />;
+  }
+
+  if (previewMobile) {
+    return (
+      <div className="android-preview-backdrop">
+        <div className="android-preview-bar">
+          <span>Android Phone Preview (412 × 915)</span>
+          <button
+            className="m3-pill-btn tonal"
+            style={{ height: 32, padding: '0 14px', fontSize: 12 }}
+            onClick={() => {
+              localStorage.setItem('akasha_mobile_preview', '0');
+              setPreviewMobile(false);
+            }}
+          >
+            Exit Mobile Preview
+          </button>
+        </div>
+        <div className="android-preview-phone">
+          <div className="android-preview-screen">
+            <MobileApp />
+          </div>
+        </div>
+      </div>
+    );
   }
 
   if (!ready) {

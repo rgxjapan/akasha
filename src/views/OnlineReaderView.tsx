@@ -579,6 +579,29 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
     return () => root.removeEventListener('wheel', onWheel);
   }, [drawer, mode, zoom, goNext, goPrev]);
 
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const onTouchStartStage = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 1 && zoom <= 1.05 && mode !== 'webtoon') {
+      touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }
+  };
+  const onTouchEndStage = (e: React.TouchEvent<HTMLDivElement>) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || e.changedTouches.length !== 1 || zoom > 1.05 || mode === 'webtoon') return;
+    const dx = e.changedTouches[0].clientX - start.x;
+    const dy = e.changedTouches[0].clientY - start.y;
+    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      if (dx < 0) {
+        if (direction === 'rtl') goPrev();
+        else goNext();
+      } else {
+        if (direction === 'rtl') goNext();
+        else goPrev();
+      }
+    }
+  };
+
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (drawer !== 'none') {
       setDrawer('none');
@@ -871,6 +894,8 @@ export function OnlineReaderView({ manga, chapter, chapters, initialPage }: Onli
         <div
           className="reader-stage"
           onClick={handleStageClick}
+          onTouchStart={onTouchStartStage}
+          onTouchEnd={onTouchEndStage}
           onDoubleClick={() => {
             if (zoom > 1.05) {
               setZoom(1);

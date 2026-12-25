@@ -812,3 +812,100 @@
   gap: 6px;
   padding: 8px 10px !important;
 }
+
+/* ==================== WINDOWS PHONE PREVIEW FRAME (412 x 915) ==================== */
+.android-preview-backdrop {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(circle at top, #1f2230 0%, #0d0e14 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 46px 16px 16px;
+  z-index: 100;
+}
+
+.android-preview-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  color: #e5e7eb;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.android-preview-phone {
+  width: min(412px, 100%);
+  height: min(860px, calc(100vh - 108px));
+  border-radius: 34px;
+  padding: 10px;
+  background: #18181f;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+  display: flex;
+}
+
+.android-preview-screen {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  border-radius: 26px;
+  overflow: hidden;
+  transform: translateZ(0);
+}
+
+/* ==================== MOBILE POLISH & OVERFLOW FIXES ==================== */
+.m3-poster-card {
+  border: none;
+  border-radius: 14px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}
+
+.m3-detail-wrap .detail-title {
+  font-size: 22px !important;
+  line-height: 1.2 !important;
+}
+
+.m3-detail-wrap .detail-cover {
+  width: 132px !important;
+}
+
+.m3-detail-wrap .detail-actions {
+  gap: 8px;
+}
+
+.m3-detail-wrap .detail-actions .btn {
+  min-height: 40px;
+  border-radius: 999px;
+}
+
+.m3-detail-wrap .chapter-row {
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+}
+
+.m3-detail-wrap .chapter-row > div {
+  min-width: 0;
+}
+
+[data-platform='android'] .reader-hud-top.hidden {
+  transform: translateY(-160%) !important;
+}
+
+[data-platform='android'] .reader-hud-bottom.hidden {
+  transform: translateY(160%) !important;
+}
+
+[data-platform='android'] .modal-panel {
+  max-width: calc(100% - 20px) !important;
+  max-height: 86% !important;
+  border-radius: 22px !important;
+}
+
+[data-platform='android'] .modal-body {
+  padding: 14px 16px;
+}
