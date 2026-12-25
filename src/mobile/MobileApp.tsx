@@ -1328,331 +1328,556 @@ export function MobileApp() {
               )}
 
               {moreSection === 'reader' && (
-                <div className="m3-pref-group">
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Reading Mode</div>
-                    <select
-                      className="m3-select"
-                      value={settings.defaultReadingMode}
-                      onChange={(e) =>
-                        void updateSettings({ defaultReadingMode: e.target.value as ReadingMode })
-                      }
-                    >
-                      <option value="single">Single Page</option>
-                      <option value="double">Double Spread</option>
-                      <option value="webtoon">Webtoon</option>
-                    </select>
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Direction</div>
-                    <select
-                      className="m3-select"
-                      value={settings.defaultDirection}
-                      onChange={(e) =>
-                        void updateSettings({ defaultDirection: e.target.value as ReadingDirection })
-                      }
-                    >
-                      <option value="rtl">RTL (Manga)</option>
-                      <option value="ltr">LTR (Comic)</option>
-                    </select>
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Fit Mode</div>
-                    <select
-                      className="m3-select"
-                      value={settings.defaultFitMode}
-                      onChange={(e) => void updateSettings({ defaultFitMode: e.target.value as FitMode })}
-                    >
-                      <option value="contain">Fit Screen</option>
-                      <option value="width">Fit Width</option>
-                      <option value="height">Fit Height</option>
-                      <option value="original">Original</option>
-                    </select>
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Background</div>
-                    <select
-                      className="m3-select"
-                      value={settings.readerBackground}
-                      onChange={(e) =>
-                        void updateSettings({
-                          readerBackground: e.target.value as 'theme' | 'black' | 'charcoal' | 'paper',
-                        })
-                      }
-                    >
-                      <option value="black">AMOLED Black</option>
-                      <option value="charcoal">Charcoal</option>
-                      <option value="paper">Warm Paper</option>
-                      <option value="theme">App Theme</option>
-                    </select>
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Brightness ({settings.brightness}%)</div>
-                    <input
-                      type="range"
-                      className="m3-range"
-                      min={40}
-                      max={150}
-                      value={settings.brightness}
-                      onChange={(e) => void updateSettings({ brightness: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Warmth ({settings.warmth}%)</div>
-                    <input
-                      type="range"
-                      className="m3-range"
-                      min={0}
-                      max={60}
-                      value={settings.warmth}
-                      onChange={(e) => void updateSettings({ warmth: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Preload ({settings.preloadCount ?? 3} pages)</div>
-                    <input
-                      type="range"
-                      className="m3-range"
-                      min={1}
-                      max={10}
-                      value={settings.preloadCount ?? 3}
-                      onChange={(e) => void updateSettings({ preloadCount: Number(e.target.value) })}
-                    />
-                  </div>
-                  <div className="m3-pref-row">
-                    <div>
-                      <div className="m3-pref-row-title">Tap Zones</div>
-                      <div className="m3-pref-row-sub">Left/Right tap to turn pages</div>
+                <>
+                  <div className="m3-pref-group-title">Layout & Navigation</div>
+                  <div className="m3-pref-group">
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Reading Mode</div>
+                        <div className="m3-pref-row-sub">Default page layout</div>
+                      </div>
+                      <select
+                        className="m3-select"
+                        value={settings.defaultReadingMode}
+                        onChange={(e) =>
+                          void updateSettings({ defaultReadingMode: e.target.value as ReadingMode })
+                        }
+                      >
+                        <option value="single">Single Page</option>
+                        <option value="double">Double Spread</option>
+                        <option value="webtoon">Webtoon</option>
+                      </select>
                     </div>
-                    <Toggle
-                      on={settings.enableClickZones}
-                      onToggle={() => void updateSettings({ enableClickZones: !settings.enableClickZones })}
-                    />
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Direction</div>
+                        <div className="m3-pref-row-sub">Manga RTL or Comic LTR</div>
+                      </div>
+                      <select
+                        className="m3-select"
+                        value={settings.defaultDirection}
+                        onChange={(e) =>
+                          void updateSettings({ defaultDirection: e.target.value as ReadingDirection })
+                        }
+                      >
+                        <option value="rtl">RTL (Manga)</option>
+                        <option value="ltr">LTR (Comic)</option>
+                      </select>
+                    </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Fit Mode</div>
+                        <div className="m3-pref-row-sub">How pages scale to screen</div>
+                      </div>
+                      <select
+                        className="m3-select"
+                        value={settings.defaultFitMode}
+                        onChange={(e) => void updateSettings({ defaultFitMode: e.target.value as FitMode })}
+                      >
+                        <option value="contain">Fit Screen</option>
+                        <option value="width">Fit Width</option>
+                        <option value="height">Fit Height</option>
+                        <option value="original">Original</option>
+                      </select>
+                    </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Double-Page Offset Cover</div>
+                        <div className="m3-pref-row-sub">Keep page 1 solo in spread mode</div>
+                      </div>
+                      <Toggle
+                        on={settings.doublePageOffsetCover}
+                        onToggle={() =>
+                          void updateSettings({ doublePageOffsetCover: !settings.doublePageOffsetCover })
+                        }
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Auto-Detect Wide Pages</div>
+                        <div className="m3-pref-row-sub">Show 2-page spreads solo</div>
+                      </div>
+                      <Toggle
+                        on={settings.autoDetectWidePages}
+                        onToggle={() =>
+                          void updateSettings({ autoDetectWidePages: !settings.autoDetectWidePages })
+                        }
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Tap Zones</div>
+                        <div className="m3-pref-row-sub">Left/Right tap to turn pages</div>
+                      </div>
+                      <Toggle
+                        on={settings.enableClickZones}
+                        onToggle={() => void updateSettings({ enableClickZones: !settings.enableClickZones })}
+                      />
+                    </div>
                   </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Page Number Overlay</div>
-                    <Toggle
-                      on={settings.showPageNumberOverlay}
-                      onToggle={() =>
-                        void updateSettings({ showPageNumberOverlay: !settings.showPageNumberOverlay })
-                      }
-                    />
+
+                  <div className="m3-pref-group-title">Display & Filters</div>
+                  <div className="m3-pref-group">
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-row-title">Background</div>
+                      <select
+                        className="m3-select"
+                        value={settings.readerBackground}
+                        onChange={(e) =>
+                          void updateSettings({
+                            readerBackground: e.target.value as 'theme' | 'black' | 'charcoal' | 'paper',
+                          })
+                        }
+                      >
+                        <option value="black">AMOLED Black</option>
+                        <option value="charcoal">Charcoal</option>
+                        <option value="paper">Warm Paper</option>
+                        <option value="theme">App Theme</option>
+                      </select>
+                    </div>
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-row-title">Brightness ({settings.brightness}%)</div>
+                      <input
+                        type="range"
+                        className="m3-range"
+                        min={40}
+                        max={150}
+                        value={settings.brightness}
+                        onChange={(e) => void updateSettings({ brightness: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-row-title">Contrast ({settings.contrast}%)</div>
+                      <input
+                        type="range"
+                        className="m3-range"
+                        min={60}
+                        max={150}
+                        value={settings.contrast}
+                        onChange={(e) => void updateSettings({ contrast: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-row-title">Warmth ({settings.warmth}%)</div>
+                      <input
+                        type="range"
+                        className="m3-range"
+                        min={0}
+                        max={60}
+                        value={settings.warmth}
+                        onChange={(e) => void updateSettings({ warmth: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-row-title">Grayscale</div>
+                      <Toggle
+                        on={settings.grayscale}
+                        onToggle={() => void updateSettings({ grayscale: !settings.grayscale })}
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-row-title">Preload ({settings.preloadCount ?? 3} pages)</div>
+                      <input
+                        type="range"
+                        className="m3-range"
+                        min={1}
+                        max={10}
+                        value={settings.preloadCount ?? 3}
+                        onChange={(e) => void updateSettings({ preloadCount: Number(e.target.value) })}
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Hide HUD on Open</div>
+                        <div className="m3-pref-row-sub">Start reading distraction-free</div>
+                      </div>
+                      <Toggle
+                        on={settings.hideHudOnOpen}
+                        onToggle={() => void updateSettings({ hideHudOnOpen: !settings.hideHudOnOpen })}
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-row-title">Page Number Overlay</div>
+                      <Toggle
+                        on={settings.showPageNumberOverlay}
+                        onToggle={() =>
+                          void updateSettings({ showPageNumberOverlay: !settings.showPageNumberOverlay })
+                        }
+                      />
+                    </div>
                   </div>
-                </div>
+                </>
               )}
 
               {moreSection === 'library' && (
-                <div className="m3-pref-group">
-                  {libraries.map((lib) => (
-                    <div key={lib.id} className="m3-pref-row">
-                      <div style={{ minWidth: 0, flex: 1 }}>
-                        <div className="m3-pref-row-title">{lib.name}</div>
-                        <div className="m3-pref-row-sub" style={{ wordBreak: 'break-all' }}>
-                          {lib.path} · {lib.seriesCount} series
+                <>
+                  <div className="m3-pref-group-title">Folders ({libraries.length})</div>
+                  <div className="m3-pref-group">
+                    {libraries.length === 0 ? (
+                      <div className="m3-pref-row">
+                        <div className="m3-pref-row-sub">No local folders added yet.</div>
+                      </div>
+                    ) : (
+                      libraries.map((lib) => (
+                        <div key={lib.id} className="m3-pref-row">
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div className="m3-pref-row-title">{lib.name}</div>
+                            <div className="m3-pref-row-sub" style={{ wordBreak: 'break-all' }}>
+                              {lib.path} · {lib.seriesCount} series
+                            </div>
+                          </div>
+                          <button
+                            className="m3-icon-btn"
+                            onClick={async () => {
+                              await window.akasha.removeLibrary(lib.id);
+                              await refreshAll();
+                              toast('Library removed', 'info');
+                            }}
+                            aria-label="Remove library"
+                          >
+                            <Trash2 size={18} color="var(--m3-danger)" />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                    <div className="m3-action-grid">
+                      <button className="m3-pill-btn" onClick={() => void addLibraryFolder()}>
+                        <FolderPlus size={15} /> Custom Folder
+                      </button>
+                      <button className="m3-pill-btn tonal" onClick={() => void handleAddGdrive()}>
+                        <Globe size={15} /> Google Drive
+                      </button>
+                      <button
+                        className="m3-pill-btn tonal"
+                        onClick={() => void addAndroidPresetFolder('/storage/emulated/0/Download')}
+                      >
+                        + /Download
+                      </button>
+                      <button
+                        className="m3-pill-btn tonal"
+                        onClick={() => void addAndroidPresetFolder('/storage/emulated/0/Manga')}
+                      >
+                        + /Manga
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="m3-pref-group-title">Maintenance & Scanning</div>
+                  <div className="m3-pref-group">
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-leading" style={{ flex: 1 }}>
+                        <RefreshCw size={18} color="var(--m3-primary)" className={isScanning ? 'spin' : ''} />
+                        <div>
+                          <div className="m3-pref-row-title">Rescan Libraries</div>
+                          <div className="m3-pref-row-sub">Check for new series & chapter splits</div>
                         </div>
                       </div>
                       <button
-                        className="m3-icon-btn"
-                        onClick={async () => {
-                          await window.akasha.removeLibrary(lib.id);
-                          await refreshAll();
-                          toast('Library removed', 'info');
-                        }}
+                        className="m3-pill-btn tonal"
+                        style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                        onClick={() => void scanAllLibraries(false)}
+                        disabled={isScanning}
                       >
-                        <Trash2 size={18} color="var(--m3-danger)" />
+                        {isScanning ? 'Scanning…' : 'Rescan'}
                       </button>
                     </div>
-                  ))}
-                  <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                    <button className="m3-pill-btn" onClick={() => void addLibraryFolder()}>
-                      <FolderPlus size={15} /> Add Folder
-                    </button>
-                    <button
-                      className="m3-pill-btn tonal"
-                      onClick={() => void addAndroidPresetFolder('/storage/emulated/0/Download')}
-                    >
-                      + /Download
-                    </button>
-                    <button
-                      className="m3-pill-btn tonal"
-                      onClick={() => void addAndroidPresetFolder('/storage/emulated/0/Manga')}
-                    >
-                      + /Manga
-                    </button>
-                    <button className="m3-pill-btn tonal" onClick={() => void handleAddGdrive()}>
-                      + Google Drive
-                    </button>
-                    <button
-                      className="m3-pill-btn tonal"
-                      onClick={() => void scanAllLibraries(false)}
-                      disabled={isScanning}
-                    >
-                      <RefreshCw size={15} className={isScanning ? 'spin' : ''} /> Rescan
-                    </button>
-                    <button
-                      className="m3-pill-btn tonal"
-                      onClick={() => void scanAllLibraries(true)}
-                      disabled={isScanning}
-                    >
-                      Rebuild Covers
-                    </button>
+
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-leading" style={{ flex: 1 }}>
+                        <BookOpen size={18} color="var(--m3-primary)" />
+                        <div>
+                          <div className="m3-pref-row-title">Rebuild Covers</div>
+                          <div className="m3-pref-row-sub">Regenerate all series thumbnails</div>
+                        </div>
+                      </div>
+                      <button
+                        className="m3-pill-btn tonal"
+                        style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                        onClick={() => void scanAllLibraries(true)}
+                        disabled={isScanning}
+                      >
+                        Rebuild
+                      </button>
+                    </div>
+
+                    <div className="m3-pref-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                        <div className="m3-pref-leading" style={{ flex: 1 }}>
+                          <Sparkles size={18} color="var(--m3-primary)" />
+                          <div>
+                            <div className="m3-pref-row-title">Fetch Missing Metadata</div>
+                            <div className="m3-pref-row-sub">
+                              {metadataFetchStatus
+                                ? `Fetching ${metadataFetchStatus.current} of ${metadataFetchStatus.total}…`
+                                : 'Match AniList, MangaDex, ComicK & nhentai IDs'}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          className="m3-pill-btn tonal"
+                          style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                          onClick={() => void runBatchMetadataFetch()}
+                          disabled={Boolean(metadataFetchStatus)}
+                        >
+                          {metadataFetchStatus ? <Loader2 size={14} className="spin" /> : 'Fetch'}
+                        </button>
+                      </div>
+                      {metadataFetchStatus && metadataFetchStatus.total > 0 && (
+                        <div className="m3-progress-track">
+                          <div
+                            className="m3-progress-fill"
+                            style={{
+                              width: `${Math.round((metadataFetchStatus.current / metadataFetchStatus.total) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="m3-pref-row" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+                        <div className="m3-pref-leading" style={{ flex: 1 }}>
+                          <ShieldAlert size={18} color="var(--m3-primary)" />
+                          <div>
+                            <div className="m3-pref-row-title">Deep NSFW Scan</div>
+                            <div className="m3-pref-row-sub">
+                              {nsfwScanStatus
+                                ? `Scanning ${nsfwScanStatus.current} of ${nsfwScanStatus.total}…`
+                                : 'Scan covers & titles for 18+ content'}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          className="m3-pill-btn tonal"
+                          style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                          onClick={() => void runDeepNsfwScan()}
+                          disabled={Boolean(nsfwScanStatus)}
+                        >
+                          {nsfwScanStatus ? <Loader2 size={14} className="spin" /> : 'Scan'}
+                        </button>
+                      </div>
+                      {nsfwScanStatus && nsfwScanStatus.total > 0 && (
+                        <div className="m3-progress-track">
+                          <div
+                            className="m3-progress-fill"
+                            style={{
+                              width: `${Math.round((nsfwScanStatus.current / nsfwScanStatus.total) * 100)}%`,
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                    <button
-                      className="m3-pill-btn tonal"
-                      onClick={() => void runBatchMetadataFetch()}
-                      disabled={Boolean(metadataFetchStatus)}
-                    >
-                      <Sparkles size={15} />{' '}
-                      {metadataFetchStatus
-                        ? `Metadata ${metadataFetchStatus.current}/${metadataFetchStatus.total}`
-                        : 'Fetch Metadata'}
-                    </button>
-                    <button
-                      className="m3-pill-btn tonal"
-                      onClick={() => void runDeepNsfwScan()}
-                      disabled={Boolean(nsfwScanStatus)}
-                    >
-                      <ShieldAlert size={15} />{' '}
-                      {nsfwScanStatus
-                        ? `Scanning ${nsfwScanStatus.current}/${nsfwScanStatus.total}`
-                        : 'Deep NSFW Scan'}
-                    </button>
+
+                  <div className="m3-pref-group-title">Automation</div>
+                  <div className="m3-pref-group">
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Auto-Fetch Metadata</div>
+                        <div className="m3-pref-row-sub">Fetch info automatically on scan</div>
+                      </div>
+                      <Toggle
+                        on={settings.autoFetchMetadata}
+                        onToggle={() =>
+                          void updateSettings({ autoFetchMetadata: !settings.autoFetchMetadata })
+                        }
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Auto-Detect NSFW</div>
+                        <div className="m3-pref-row-sub">Flag 18+ series automatically</div>
+                      </div>
+                      <Toggle
+                        on={settings.autoDetectNsfw}
+                        onToggle={() => void updateSettings({ autoDetectNsfw: !settings.autoDetectNsfw })}
+                      />
+                    </div>
                   </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Auto-Fetch Metadata</div>
-                    <Toggle
-                      on={settings.autoFetchMetadata}
-                      onToggle={() =>
-                        void updateSettings({ autoFetchMetadata: !settings.autoFetchMetadata })
-                      }
-                    />
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Auto-Detect NSFW</div>
-                    <Toggle
-                      on={settings.autoDetectNsfw}
-                      onToggle={() => void updateSettings({ autoDetectNsfw: !settings.autoDetectNsfw })}
-                    />
-                  </div>
-                </div>
+                </>
               )}
 
               {moreSection === 'online' && (
-                <div className="m3-pref-group">
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Online Language</div>
-                    <select
-                      className="m3-select"
-                      value={settings.onlineLanguage ?? 'prefer_en'}
-                      onChange={(e) =>
-                        void updateSettings({
-                          onlineLanguage: e.target.value as 'prefer_en' | 'en' | 'all',
-                        })
-                      }
-                    >
-                      <option value="prefer_en">Prefer English</option>
-                      <option value="en">English Only</option>
-                      <option value="all">All Languages</option>
-                    </select>
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Google Drive Auto-Sync</div>
-                    <select
-                      className="m3-select"
-                      value={settings.gdriveSyncIntervalMin ?? 0}
-                      onChange={(e) =>
-                        void updateSettings({ gdriveSyncIntervalMin: Number(e.target.value) })
-                      }
-                    >
-                      <option value={0}>Manual</option>
-                      <option value={5}>Every 5m</option>
-                      <option value={15}>Every 15m</option>
-                      <option value={30}>Every 30m</option>
-                      <option value={60}>Every 60m</option>
-                    </select>
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Show Local NSFW (18+)</div>
-                    <Toggle on={settings.showNsfw} onToggle={() => void toggleShowNsfw()} />
-                  </div>
-                  <div className="m3-pref-row">
-                    <div className="m3-pref-row-title">Show Online NSFW (18+)</div>
-                    <Toggle on={settings.showOnlineNsfw} onToggle={() => void toggleShowOnlineNsfw()} />
-                  </div>
-                  {sourceHealth && (
-                    <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
-                        <Activity size={15} color="var(--m3-primary)" />
-                        <span style={{ fontSize: 13, fontWeight: 600 }}>Source Health</span>
+                <>
+                  <div className="m3-pref-group-title">Preferences</div>
+                  <div className="m3-pref-group">
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Online Language</div>
+                        <div className="m3-pref-row-sub">Chapter language priority</div>
                       </div>
-                      {sourceHealth.map((h) => (
-                        <span key={h.id} className="m3-badge">
-                          {h.name}: {h.ok ? `${h.latencyMs}ms` : 'down'}
-                        </span>
-                      ))}
+                      <select
+                        className="m3-select"
+                        value={settings.onlineLanguage ?? 'prefer_en'}
+                        onChange={(e) =>
+                          void updateSettings({
+                            onlineLanguage: e.target.value as 'prefer_en' | 'en' | 'all',
+                          })
+                        }
+                      >
+                        <option value="prefer_en">Prefer English</option>
+                        <option value="en">English Only</option>
+                        <option value="all">All Languages</option>
+                      </select>
                     </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Check Follow Updates on Startup</div>
+                        <div className="m3-pref-row-sub">Notify on new chapters</div>
+                      </div>
+                      <Toggle
+                        on={settings.checkOnlineUpdatesOnStartup}
+                        onToggle={() =>
+                          void updateSettings({
+                            checkOnlineUpdatesOnStartup: !settings.checkOnlineUpdatesOnStartup,
+                          })
+                        }
+                      />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Google Drive Auto-Sync</div>
+                        <div className="m3-pref-row-sub">Background refresh interval</div>
+                      </div>
+                      <select
+                        className="m3-select"
+                        value={settings.gdriveSyncIntervalMin ?? 0}
+                        onChange={(e) =>
+                          void updateSettings({ gdriveSyncIntervalMin: Number(e.target.value) })
+                        }
+                      >
+                        <option value={0}>Manual</option>
+                        <option value={5}>Every 5m</option>
+                        <option value={15}>Every 15m</option>
+                        <option value={30}>Every 30m</option>
+                        <option value={60}>Every 60m</option>
+                      </select>
+                    </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Show Local NSFW (18+)</div>
+                        <div className="m3-pref-row-sub">Display 18+ local series</div>
+                      </div>
+                      <Toggle on={settings.showNsfw} onToggle={() => void toggleShowNsfw()} />
+                    </div>
+                    <div className="m3-pref-row">
+                      <div>
+                        <div className="m3-pref-row-title">Show Online NSFW (18+)</div>
+                        <div className="m3-pref-row-sub">Include 18+ results online</div>
+                      </div>
+                      <Toggle on={settings.showOnlineNsfw} onToggle={() => void toggleShowOnlineNsfw()} />
+                    </div>
+                  </div>
+
+                  {sourceHealth && (
+                    <>
+                      <div className="m3-pref-group-title">Source Health</div>
+                      <div className="m3-pref-group">
+                        {sourceHealth.map((h) => (
+                          <div key={h.id} className="m3-pref-row">
+                            <div className="m3-pref-leading">
+                              <span
+                                style={{
+                                  width: 9,
+                                  height: 9,
+                                  borderRadius: '50%',
+                                  background: h.ok ? '#22c55e' : '#ef4444',
+                                  flexShrink: 0,
+                                }}
+                              />
+                              <div className="m3-pref-row-title">{h.name}</div>
+                            </div>
+                            <span className="m3-pref-row-sub">
+                              {h.ok ? `${h.latencyMs} ms` : 'Unavailable'}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </>
                   )}
-                </div>
+                </>
               )}
 
               {moreSection === 'storage' && (
                 <>
                   {cacheBreakdown && (
-                    <div className="m3-pref-group">
-                      <div className="m3-pref-row">
-                        <div className="m3-pref-row-title">Total Cache</div>
-                        <span>{formatBytes(cacheBreakdown.totalBytes)}</span>
+                    <>
+                      <div className="m3-pref-group-title">
+                        Cache ({formatBytes(cacheBreakdown.totalBytes)})
                       </div>
-                      <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                        <button
-                          className="m3-pill-btn tonal"
-                          onClick={async () => {
-                            await window.akasha.clearCacheScope('covers');
-                            refreshMoreData();
-                            toast('Cover cache cleared', 'info');
-                          }}
-                        >
-                          Clear Covers ({formatBytes(cacheBreakdown.coversBytes)})
-                        </button>
-                        <button
-                          className="m3-pill-btn tonal"
-                          onClick={async () => {
-                            await window.akasha.clearCacheScope('gdrive');
-                            refreshMoreData();
-                            toast('GDrive cache cleared', 'info');
-                          }}
-                        >
-                          Clear GDrive ({formatBytes(cacheBreakdown.gdriveBytes)})
-                        </button>
-                        <button
-                          className="m3-pill-btn tonal"
-                          onClick={async () => {
-                            await window.akasha.clearCacheScope('all');
-                            refreshMoreData();
-                            toast('All cache cleared', 'info');
-                          }}
-                        >
-                          Clear All
-                        </button>
+                      <div className="m3-pref-group">
+                        <div className="m3-pref-row">
+                          <div>
+                            <div className="m3-pref-row-title">Covers Cache</div>
+                            <div className="m3-pref-row-sub">{formatBytes(cacheBreakdown.coversBytes)}</div>
+                          </div>
+                          <button
+                            className="m3-pill-btn tonal"
+                            style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                            onClick={async () => {
+                              await window.akasha.clearCacheScope('covers');
+                              refreshMoreData();
+                              toast('Cover cache cleared', 'info');
+                            }}
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        <div className="m3-pref-row">
+                          <div>
+                            <div className="m3-pref-row-title">Google Drive Cache</div>
+                            <div className="m3-pref-row-sub">{formatBytes(cacheBreakdown.gdriveBytes)}</div>
+                          </div>
+                          <button
+                            className="m3-pill-btn tonal"
+                            style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                            onClick={async () => {
+                              await window.akasha.clearCacheScope('gdrive');
+                              refreshMoreData();
+                              toast('GDrive cache cleared', 'info');
+                            }}
+                          >
+                            Clear
+                          </button>
+                        </div>
+                        <div className="m3-pref-row">
+                          <div>
+                            <div className="m3-pref-row-title">Clear All Cached Data</div>
+                            <div className="m3-pref-row-sub">Frees {formatBytes(cacheBreakdown.totalBytes)}</div>
+                          </div>
+                          <button
+                            className="m3-pill-btn tonal"
+                            style={{ height: 34, padding: '0 14px', fontSize: 12.5, color: 'var(--m3-danger)' }}
+                            onClick={async () => {
+                              await window.akasha.clearCacheScope('all');
+                              refreshMoreData();
+                              toast('All cache cleared', 'info');
+                            }}
+                          >
+                            Clear All
+                          </button>
+                        </div>
                       </div>
-                    </div>
+                    </>
                   )}
                   {scanReports.length > 0 && (
-                    <div className="m3-pref-group">
-                      {scanReports.slice(0, 5).map((r, i) => (
-                        <div key={i} className="m3-pref-row">
-                          <div>
-                            <div className="m3-pref-row-title">{r.libraryName}</div>
-                            <div className="m3-pref-row-sub">
-                              {r.totalScanned} scanned · +{r.newChapters} chapters ·{' '}
-                              {formatRelativeTime(r.finishedAt)}
+                    <>
+                      <div className="m3-pref-group-title">Recent Scans</div>
+                      <div className="m3-pref-group">
+                        {scanReports.slice(0, 5).map((r, i) => (
+                          <div key={i} className="m3-pref-row">
+                            <div>
+                              <div className="m3-pref-row-title">{r.libraryName}</div>
+                              <div className="m3-pref-row-sub">
+                                {r.totalScanned} scanned · +{r.newChapters} chapters ·{' '}
+                                {formatRelativeTime(r.finishedAt)}
+                              </div>
                             </div>
+                            <CheckCircle2 size={16} color="var(--m3-primary)" />
                           </div>
-                          <CheckCircle2 size={16} color="var(--m3-primary)" />
-                        </div>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
+                    </>
                   )}
                 </>
               )}
