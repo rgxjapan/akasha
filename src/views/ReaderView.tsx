@@ -6,6 +6,8 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Columns2,
   ExternalLink,
   Grid2x2,
@@ -656,6 +658,30 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
 
   // Stage click zones & touch swipe
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const swipedRef = useRef(false);
+  const hudClickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hudClickTimerRef.current) window.clearTimeout(hudClickTimerRef.current);
+    };
+  }, []);
+
+  const scheduleHudToggle = () => {
+    if (hudClickTimerRef.current) window.clearTimeout(hudClickTimerRef.current);
+    hudClickTimerRef.current = window.setTimeout(() => {
+      hudClickTimerRef.current = null;
+      setHudVisible((v) => !v);
+    }, 210);
+  };
+
+  const cancelHudToggle = () => {
+    if (hudClickTimerRef.current) {
+      window.clearTimeout(hudClickTimerRef.current);
+      hudClickTimerRef.current = null;
+    }
+  };
+
   const onTouchStartStage = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 1 && zoom <= 1.05 && mode !== 'webtoon') {
       touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -668,6 +694,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     const dx = e.changedTouches[0].clientX - start.x;
     const dy = e.changedTouches[0].clientY - start.y;
     if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+      swipedRef.current = true;
       if (dx < 0) {
         if (direction === 'rtl') goPrev();
         else goNext();
@@ -679,28 +706,34 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   };
 
   const handleStageClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (swipedRef.current) {
+      swipedRef.current = false;
+      return;
+    }
     if (drawer !== 'none') {
       setDrawer('none');
       return;
     }
     if (zoom > 1.05) {
-      setHudVisible((v) => !v);
+      scheduleHudToggle();
       return;
     }
     if (!settings?.enableClickZones || mode === 'webtoon') {
-      setHudVisible((v) => !v);
+      scheduleHudToggle();
       return;
     }
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = (e.clientX - rect.left) / rect.width;
-    if (relX < 0.28) {
+    if (relX < 0.35) {
+      cancelHudToggle();
       if (direction === 'rtl') goNext();
       else goPrev();
-    } else if (relX > 0.72) {
+    } else if (relX > 0.65) {
+      cancelHudToggle();
       if (direction === 'rtl') goPrev();
       else goNext();
     } else {
-      setHudVisible((v) => !v);
+      scheduleHudToggle();
     }
   };
 
@@ -1034,13 +1067,19 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           onClick={handleStageClick}
           onTouchStart={onTouchStartStage}
           onTouchEnd={onTouchEndStage}
-          onDoubleClick={() => {
+          onDoubleClick={(e) => {
+            cancelHudToggle();
             if (zoom > 1.05) {
               setZoom(1);
               setPan({ x: 0, y: 0 });
-            } else {
-              setZoom(1.8);
+              return;
             }
+            if (settings?.enableClickZones) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const relX = (e.clientX - rect.left) / rect.width;
+              if (relX < 0.35 || relX > 0.65) return;
+            }
+            setZoom(1.8);
           }}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -1151,7 +1190,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         pages.length > 0 &&
         pageIndex + displayedIndices.length >= pages.length && (
           <button
-            className="btn btn-primary"
+            className="btn btn-primary reader-next-ch-btn"
             onClick={(e) => {
               e.stopPropagation();
               setCurrentChapterId(nextChapter.id);
@@ -1242,7 +1281,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
               })}
             </div>
           )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, maxWidth: 1120, margin: '0 auto' }}>
+          <div className="reader-desktop-only" style={{ display: 'flex', alignItems: 'center', gap: 12, maxWidth: 1120, margin: '0 auto' }}>
             <button
               className="reader-hud-btn"
               disabled={!prevChapter}
@@ -1308,6 +1347,40 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
             </button>
           </div>
 
+          <div className="reader-mobile-nav">
+            <button
+              className="reader-hud-btn"
+              disabled={!prevChapter}
+              onClick={() => prevChapter && setCurrentChapterId(prevChapter.id)}
+              title="Previous chapter"
+            >
+              <ChevronsLeft size={18} />
+            </button>
+            <button
+              className="reader-hud-btn"
+              onClick={goPrev}
+              title="Previous page"
+            >
+              <ChevronLeft size={19} />
+            </button>
+            <span className="reader-mobile-page-label">{pageLabel}</span>
+            <button
+              className="reader-hud-btn"
+              onClick={goNext}
+              title="Next page"
+            >
+              <ChevronRight size={19} />
+            </button>
+            <button
+              className="reader-hud-btn"
+              disabled={!nextChapter}
+              onClick={() => nextChapter && setCurrentChapterId(nextChapter.id)}
+              title="Next chapter"
+            >
+              <ChevronsRight size={18} />
+            </button>
+          </div>
+
           <div className="reader-mobile-actions">
             <button
               className="reader-mobile-act-btn"
@@ -1342,13 +1415,6 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
             >
               <Grid2x2 size={17} />
               <span>Pages</span>
-            </button>
-            <button
-              className={`reader-mobile-act-btn ${drawer === 'settings' ? 'active' : ''}`}
-              onClick={() => setDrawer((d) => (d === 'settings' ? 'none' : 'settings'))}
-            >
-              <SlidersHorizontal size={17} />
-              <span>Settings</span>
             </button>
           </div>
         </footer>

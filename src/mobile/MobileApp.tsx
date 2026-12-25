@@ -20,7 +20,6 @@ import {
   Layers,
   Loader2,
   MoreHorizontal,
-  MoreVertical,
   Palette,
   Pencil,
   Play,
@@ -151,6 +150,7 @@ export function MobileApp() {
   const [libFormat, setLibFormat] = useState<'all' | ChapterFormat>('all');
   const [libCollectionId, setLibCollectionId] = useState<number | 'all'>('all');
   const [sheetSeries, setSheetSeries] = useState<Series | null>(null);
+  const [sheetOnlineItem, setSheetOnlineItem] = useState<OnlineMangaItem | null>(null);
 
   // Online browse state
   const [onlineSource, setOnlineSource] = useState<OnlineSource>('anilist');
@@ -168,6 +168,7 @@ export function MobileApp() {
   const [scanReports, setScanReports] = useState<ScanReport[]>([]);
 
   const longPressTimer = useRef<number | null>(null);
+  const longPressFired = useRef(false);
 
   const isOnline = appMode === 'online';
   const inDetail = selectedSeriesId !== null || selectedOnlineItem !== null;
@@ -361,10 +362,12 @@ export function MobileApp() {
     );
   }
 
-  const startLongPress = (s: Series) => {
+  const startLongPress = (cb: () => void) => {
+    longPressFired.current = false;
     if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
     longPressTimer.current = window.setTimeout(() => {
-      setSheetSeries(s);
+      longPressFired.current = true;
+      cb();
     }, 420);
   };
 
@@ -384,10 +387,23 @@ export function MobileApp() {
       <div
         key={s.id}
         className="m3-poster-card"
-        onClick={() => openSeries(s.id)}
-        onTouchStart={() => startLongPress(s)}
-        onTouchEnd={cancelLongPress}
-        onTouchMove={cancelLongPress}
+        onClick={() => {
+          if (longPressFired.current) {
+            longPressFired.current = false;
+            return;
+          }
+          openSeries(s.id);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setSheetSeries(s);
+        }}
+        onPointerDown={(e) => {
+          if (e.button === 0) startLongPress(() => setSheetSeries(s));
+        }}
+        onPointerUp={cancelLongPress}
+        onPointerCancel={cancelLongPress}
+        onPointerMove={cancelLongPress}
       >
         {img ? (
           <img src={img} alt={s.title} loading="lazy" decoding="async" />
@@ -401,18 +417,8 @@ export function MobileApp() {
             {!done && unread > 0 && <span className="m3-badge accent">{unread}</span>}
             {done && <span className="m3-badge">Done</span>}
             {s.isNsfw && <span className="m3-badge nsfw">18+</span>}
-            {s.isFavorite && <Heart size={12} fill="#f43f5e" color="#f43f5e" />}
           </div>
-          <button
-            className="m3-card-top-btn"
-            aria-label="Series actions"
-            onClick={(e) => {
-              e.stopPropagation();
-              setSheetSeries(s);
-            }}
-          >
-            <MoreVertical size={14} />
-          </button>
+          {s.isFavorite && <Heart size={13} fill="#f43f5e" color="#f43f5e" />}
         </div>
         <div className="m3-poster-gradient">
           <div className="m3-poster-title">{s.title}</div>
@@ -429,7 +435,27 @@ export function MobileApp() {
   const renderOnlineCard = (item: OnlineMangaItem) => {
     const fav = isOnlineFavorite(item.key);
     return (
-      <div key={item.key} className="m3-poster-card" onClick={() => openOnlineSeries(item)}>
+      <div
+        key={item.key}
+        className="m3-poster-card"
+        onClick={() => {
+          if (longPressFired.current) {
+            longPressFired.current = false;
+            return;
+          }
+          openOnlineSeries(item);
+        }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          setSheetOnlineItem(item);
+        }}
+        onPointerDown={(e) => {
+          if (e.button === 0) startLongPress(() => setSheetOnlineItem(item));
+        }}
+        onPointerUp={cancelLongPress}
+        onPointerCancel={cancelLongPress}
+        onPointerMove={cancelLongPress}
+      >
         {item.coverUrl ? (
           <img src={item.coverUrl} alt={item.title} loading="lazy" decoding="async" />
         ) : (
@@ -442,16 +468,7 @@ export function MobileApp() {
             <span className="m3-badge">{item.source}</span>
             {item.isNsfw && <span className="m3-badge nsfw">18+</span>}
           </div>
-          <button
-            className="m3-card-top-btn"
-            aria-label="Toggle follow"
-            onClick={(e) => {
-              e.stopPropagation();
-              void toggleOnlineFavorite(item);
-            }}
-          >
-            <Heart size={13} fill={fav ? '#f43f5e' : 'none'} color={fav ? '#f43f5e' : '#fff'} />
-          </button>
+          {fav && <Heart size={13} fill="#f43f5e" color="#f43f5e" />}
         </div>
         <div className="m3-poster-gradient">
           <div className="m3-poster-title">{item.title}</div>
@@ -486,9 +503,7 @@ export function MobileApp() {
         more: moreSubTitle[moreSection],
       };
 
-  const hasDemo = libraries.some((l) => l.isDemo);
-
-  return (
+    return (
     <div className="m3-shell" data-platform="android">
       {/* Clean Material 3 Top App Bar */}
       <header className="m3-topbar">
@@ -552,6 +567,17 @@ export function MobileApp() {
               {isOnline ? <Globe size={14} /> : <HardDrive size={14} />}
               <span>{isOnline ? 'Online' : 'Local'}</span>
             </button>
+            {!isOnline && (
+              <button
+                className="m3-icon-btn"
+                onClick={() => void scanAllLibraries(false)}
+                disabled={isScanning}
+                title="Rescan library, check chapter splits & fetch missing info"
+                aria-label="Rescan library"
+              >
+                <RefreshCw size={19} className={isScanning ? 'spin' : ''} />
+              </button>
+            )}
             <button className="m3-icon-btn" onClick={() => setSearchOpen(true)} aria-label="Search">
               <Search size={20} />
             </button>
@@ -1492,21 +1518,6 @@ export function MobileApp() {
                         ? `Scanning ${nsfwScanStatus.current}/${nsfwScanStatus.total}`
                         : 'Deep NSFW Scan'}
                     </button>
-                    <button
-                      className="m3-pill-btn tonal"
-                      onClick={async () => {
-                        if (hasDemo) {
-                          await window.akasha.removeDemoLibrary();
-                          toast('Demo library removed', 'info');
-                        } else {
-                          await window.akasha.addDemoLibrary();
-                          toast('Demo library added', 'success');
-                        }
-                        await refreshAll();
-                      }}
-                    >
-                      {hasDemo ? 'Remove Demo' : 'Load Demo'}
-                    </button>
                   </div>
                   <div className="m3-pref-row">
                     <div className="m3-pref-row-title">Auto-Fetch Metadata</div>
@@ -1784,6 +1795,38 @@ export function MobileApp() {
               }}
             >
               <Trash2 size={18} /> Delete Local Files
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Online Series Action Bottom Sheet */}
+      {sheetOnlineItem && (
+        <div className="m3-sheet-backdrop" onClick={() => setSheetOnlineItem(null)}>
+          <div className="m3-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="m3-sheet-handle" />
+            <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 10, padding: '0 8px' }}>
+              {sheetOnlineItem.title}
+            </div>
+            <button
+              className="m3-sheet-item"
+              onClick={() => {
+                const item = sheetOnlineItem;
+                setSheetOnlineItem(null);
+                openOnlineSeries(item);
+              }}
+            >
+              <BookOpen size={18} /> Open Details & Chapters
+            </button>
+            <button
+              className="m3-sheet-item"
+              onClick={() => {
+                void toggleOnlineFavorite(sheetOnlineItem);
+                setSheetOnlineItem(null);
+              }}
+            >
+              <Heart size={18} />{' '}
+              {isOnlineFavorite(sheetOnlineItem.key) ? 'Unfollow Manga' : 'Follow Manga'}
             </button>
           </div>
         </div>

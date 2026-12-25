@@ -990,11 +990,26 @@
   background: rgba(20, 20, 26, 0.92) !important;
 }
 
+[data-platform='android'] .reader-mobile-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.reader-mobile-page-label {
+  flex: 1;
+  text-align: center;
+  font-size: 13.5px;
+  font-weight: 650;
+  color: #fff;
+}
+
 [data-platform='android'] .reader-mobile-actions {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 4px;
-  margin-top: 10px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 8px;
   padding-top: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
@@ -1046,4 +1061,68 @@
   to {
     transform: translateY(0);
   }
+}
+
+/* ==================== DEEP UI PLACEMENT & ALIGNMENT FIXES ==================== */
+.m3-content {
+  padding: 14px 14px calc(98px + env(safe-area-inset-bottom));
+}
+
+@media (max-width: 360px) {
+  .m3-stats-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.m3-detail-wrap .detail-hero .pill-group,
+.m3-detail-wrap .detail-info > div {
+  justify-content: center;
+}
+
+.m3-detail-wrap .page-header {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.m3-detail-wrap .chapter-row > button,
+.m3-detail-wrap .chapter-row > div:last-child {
+  flex-shrink: 0;
+}
+
+[data-platform='android'] .modal-body > div[style*='display: flex'] {
+  flex-direction: column !important;
+  align-items: stretch !important;
+}
+
+[data-platform='android'] .modal-body div[style*='grid-template-columns: 1fr 1fr'] {
+  grid-template-columns: 1fr !important;
+}
+
+[data-platform='android'] .modal-footer {
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+[data-platform='android'] .reader-next-ch-btn {
+  bottom: calc(134px + env(safe-area-inset-bottom)) !important;
+  right: 14px !important;
+  border-radius: 999px !important;
+  padding: 0 16px !important;
+  height: 40px !important;
+}
+
+[data-platform='android'] .reader-page-pill {
+  bottom: calc(16px + env(safe-area-inset-bottom)) !important;
+}
+
+[data-platform='android'] .reader-drawer::before {
+  content: '';
+  display: block;
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.28);
+  margin: 10px auto 2px;
+  flex-shrink: 0;
 }
