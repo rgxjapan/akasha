@@ -284,6 +284,9 @@ export function initAkashaBridge(): void {
   };
 
   window.akasha = api;
-  installWindowDragging();
-  installFileDropForwarding();
+  const isAndroid = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+  if (!isAndroid) {
+    installWindowDragging();
+    installFileDropForwarding();
+  }
 }

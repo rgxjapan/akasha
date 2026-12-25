@@ -13,11 +13,12 @@ export function WindowControls() {
   const { resolvedTheme, activeReaderChapter, activeOnlineReader, systemInfo } = useApp();
   const [maximized, setMaximized] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
-
-  if (systemInfo?.platform === 'android') return null;
+  const isAndroid =
+    systemInfo?.platform === 'android' ||
+    (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent));
 
   useEffect(() => {
-    if (!isTauriRuntime()) return;
+    if (!isTauriRuntime() || isAndroid) return;
     const win = getCurrentWindow();
     let alive = true;
     const sync = () => {
@@ -32,9 +33,9 @@ export function WindowControls() {
       unlistenResize.then((fn) => fn()).catch(() => {});
       unlistenFullscreen();
     };
-  }, []);
+  }, [isAndroid]);
 
-  if (!isTauriRuntime() || fullscreen) return null;
+  if (!isTauriRuntime() || fullscreen || isAndroid) return null;
 
   // The reader HUD is always dark; elsewhere the glyphs follow the app theme (as in v1).
   const lightGlyphs = resolvedTheme === 'dark' || Boolean(activeReaderChapter || activeOnlineReader);
