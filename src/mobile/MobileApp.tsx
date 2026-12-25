@@ -64,6 +64,7 @@ import { MetadataModal } from '@/components/MetadataModal';
 import { CollectionModal } from '@/components/CollectionModal';
 import { ToastContainer } from '@/components/ToastContainer';
 import { DownloadQueueDrawer } from '@/components/DownloadQueueDrawer';
+import appIcon from '../../resources/icon.png';
 import './mobile.css';
 
 type MobileTab = 'home' | 'library' | 'favorites' | 'bookmarks' | 'more';
@@ -354,10 +355,14 @@ export function MobileApp() {
       <div
         className="m3-shell"
         data-platform="android"
-        style={{ alignItems: 'center', justifyContent: 'center', gap: 12 }}
+        style={{ alignItems: 'center', justifyContent: 'center', gap: 14 }}
       >
-        <Loader2 size={30} className="spin" color="var(--accent)" />
-        <span style={{ fontSize: 14, color: 'var(--m3-on-surface-var)' }}>Loading Akasha…</span>
+        <img src={appIcon} alt="Akasha" style={{ width: 68, height: 68, borderRadius: 18 }} />
+        <div style={{ fontSize: 20, fontWeight: 700, letterSpacing: '-0.02em' }}>Akasha</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--m3-on-surface-var)', fontSize: 13 }}>
+          <Loader2 size={16} className="spin" color="var(--accent)" />
+          <span>Loading library…</span>
+        </div>
       </div>
     );
   }
@@ -557,6 +562,7 @@ export function MobileApp() {
         ) : (
           <>
             <div className="m3-topbar-title">
+              {tab === 'home' && <img src={appIcon} alt="Akasha" />}
               <h1>{tabTitle[tab]}</h1>
             </div>
             {!isOnline && (
@@ -1217,11 +1223,14 @@ export function MobileApp() {
                   <div className="m3-pref-group">
                     <div className="m3-pref-row">
                       <div className="m3-pref-leading">
-                        <Info size={20} color="var(--m3-on-surface-var)" />
+                        <img src={appIcon} alt="Akasha" style={{ width: 40, height: 40, borderRadius: 10, flexShrink: 0 }} />
                         <div>
                           <div className="m3-pref-row-title">Akasha for Android</div>
                           <div className="m3-pref-row-sub">
-                            v{systemInfo?.appVersion ?? '6.5.1'} · Standalone Mobile Edition
+                            v{systemInfo?.appVersion ?? '6.5.1'} · by rgxjapan (kawaiisenpai)
+                          </div>
+                          <div className="m3-pref-row-sub" style={{ color: 'var(--m3-primary)' }}>
+                            github.com/rgxjapan/akasha
                           </div>
                         </div>
                       </div>
