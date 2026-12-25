@@ -24,6 +24,7 @@ import { OnlineFavoritesView } from '@/views/OnlineFavoritesView';
 import { OnlineBookmarksView } from '@/views/OnlineBookmarksView';
 import { OnlineSeriesDetailView } from '@/views/OnlineSeriesDetailView';
 import { OnlineReaderView } from '@/views/OnlineReaderView';
+import { MobileApp } from '@/mobile/MobileApp';
 
 export default function App() {
   const {
@@ -120,6 +121,14 @@ export default function App() {
       window.removeEventListener('drop', onDrop);
     };
   }, [activeReaderChapter, activeOnlineReader, refreshAll, toast]);
+
+  const isAndroid =
+    systemInfo?.platform === 'android' ||
+    (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent));
+
+  if (isAndroid) {
+    return <MobileApp />;
+  }
 
   if (!ready) {
     return (

@@ -1,0 +1,666 @@
+/* ==================== AKASHA ANDROID MATERIAL YOU (M3) UI ==================== */
+.m3-shell {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--m3-bg);
+  color: var(--m3-on-surface);
+  font-family: 'Roboto', system-ui, -apple-system, sans-serif;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  touch-action: manipulation;
+
+  --m3-bg: #111116;
+  --m3-surface: #18181f;
+  --m3-surface-high: #23232d;
+  --m3-surface-highest: #2d2d39;
+  --m3-on-surface: #f2eff7;
+  --m3-on-surface-var: #b6b1c3;
+  --m3-outline: rgba(255, 255, 255, 0.11);
+  --m3-primary: var(--accent, #8ab4f8);
+  --m3-primary-container: rgba(var(--accent-rgb, 59, 130, 246), 0.22);
+  --m3-on-primary: #ffffff;
+  --m3-danger: #f28b82;
+}
+
+[data-theme='light'] .m3-shell {
+  --m3-bg: #fef7ff;
+  --m3-surface: #f3edf7;
+  --m3-surface-high: #ece6f0;
+  --m3-surface-highest: #e6e0e9;
+  --m3-on-surface: #1d1b20;
+  --m3-on-surface-var: #49454f;
+  --m3-outline: rgba(0, 0, 0, 0.1);
+}
+
+/* ==================== TOP APP BAR ==================== */
+.m3-topbar {
+  flex-shrink: 0;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: var(--m3-bg);
+  border-bottom: 1px solid var(--m3-outline);
+  z-index: 10;
+}
+
+.m3-topbar-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.m3-topbar-title img {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  flex-shrink: 0;
+}
+
+.m3-topbar-title h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m3-mode-pill {
+  display: inline-flex;
+  background: var(--m3-surface-high);
+  border-radius: 999px;
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--m3-outline);
+}
+
+.m3-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--m3-on-surface-var);
+  transition: background 150ms ease, color 150ms ease;
+}
+
+.m3-mode-btn.active {
+  background: var(--m3-primary);
+  color: var(--m3-on-primary);
+}
+
+.m3-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--m3-on-surface);
+  background: transparent;
+  flex-shrink: 0;
+  transition: background 120ms ease, transform 100ms ease;
+}
+
+.m3-icon-btn:active {
+  background: var(--m3-surface-highest);
+  transform: scale(0.92);
+}
+
+.m3-icon-btn.active {
+  background: var(--m3-primary-container);
+  color: var(--m3-primary);
+}
+
+/* ==================== EXPANDABLE SEARCH BAR ==================== */
+.m3-searchbar {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--m3-surface-high);
+  border-radius: 999px;
+  padding: 0 12px;
+  height: 42px;
+  border: 1px solid var(--m3-outline);
+}
+
+.m3-searchbar input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--m3-on-surface);
+  font-size: 14px;
+  outline: none;
+}
+
+.m3-searchbar input::placeholder {
+  color: var(--m3-on-surface-var);
+}
+
+/* ==================== MAIN SCROLL CONTENT ==================== */
+.m3-content {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+  padding: 14px 14px 88px;
+}
+
+.m3-section {
+  margin-bottom: 22px;
+}
+
+.m3-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.m3-section-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.m3-text-btn {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--m3-primary);
+  padding: 4px 8px;
+  border-radius: 999px;
+}
+
+/* ==================== FILTER CHIPS ==================== */
+.m3-chips {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 10px;
+  scrollbar-width: none;
+}
+
+.m3-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.m3-chip {
+  flex-shrink: 0;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-outline);
+  color: var(--m3-on-surface-var);
+  font-size: 13px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 140ms ease, transform 100ms ease;
+}
+
+.m3-chip:active {
+  transform: scale(0.96);
+}
+
+.m3-chip.active {
+  background: var(--m3-primary-container);
+  border-color: transparent;
+  color: var(--m3-on-surface);
+  font-weight: 600;
+}
+
+/* ==================== CONTINUE READING CAROUSEL ==================== */
+.m3-carousel {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  padding-bottom: 6px;
+  scrollbar-width: none;
+}
+
+.m3-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.m3-continue-card {
+  flex: 0 0 250px;
+  scroll-snap-align: start;
+  display: flex;
+  gap: 10px;
+  padding: 10px;
+  border-radius: 16px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-outline);
+  align-items: center;
+  text-align: left;
+  transition: transform 110ms ease, background 120ms ease;
+}
+
+.m3-continue-card:active {
+  transform: scale(0.97);
+  background: var(--m3-surface-high);
+}
+
+.m3-continue-thumb {
+  width: 58px;
+  height: 84px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--m3-surface-high);
+}
+
+.m3-continue-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.m3-continue-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.m3-continue-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--m3-on-surface);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.m3-continue-sub {
+  font-size: 12px;
+  color: var(--m3-on-surface-var);
+}
+
+.m3-progress-track {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--m3-surface-highest);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.m3-progress-fill {
+  height: 100%;
+  background: var(--m3-primary);
+  border-radius: 999px;
+}
+
+/* ==================== 3-COLUMN MANGA POSTER GRID ==================== */
+.m3-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 360px) {
+  .m3-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 680px) {
+  .m3-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+
+.m3-poster-card {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  aspect-ratio: 2 / 3;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-outline);
+  text-align: left;
+  transition: transform 110ms ease;
+}
+
+.m3-poster-card:active {
+  transform: scale(0.96);
+}
+
+.m3-poster-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.m3-poster-fallback {
+  width: 100%;
+  height: 100%;
+  padding: 10px;
+  display: flex;
+  align-items: flex-end;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+}
+
+.m3-poster-badges {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.m3-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(15, 15, 22, 0.84);
+  color: #fff;
+  backdrop-filter: blur(4px);
+}
+
+.m3-badge.accent {
+  background: var(--m3-primary);
+  color: #fff;
+}
+
+.m3-badge.nsfw {
+  background: #dc2626;
+  color: #fff;
+}
+
+.m3-poster-gradient {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 26px 8px 8px;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.88) 0%, rgba(0, 0, 0, 0.45) 60%, transparent 100%);
+}
+
+.m3-poster-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  color: #fff;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.7);
+}
+
+/* ==================== BOOKMARKS & LIST ROWS ==================== */
+.m3-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m3-list-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 16px;
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-outline);
+  text-align: left;
+}
+
+.m3-list-card:active {
+  background: var(--m3-surface-high);
+}
+
+.m3-list-thumb {
+  width: 52px;
+  height: 74px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--m3-surface-high);
+}
+
+.m3-list-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* ==================== SETTINGS / MORE SCREEN ==================== */
+.m3-pref-group {
+  background: var(--m3-surface);
+  border: 1px solid var(--m3-outline);
+  border-radius: 18px;
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+
+.m3-pref-group-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--m3-primary);
+  padding: 0 4px 8px;
+}
+
+.m3-pref-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--m3-outline);
+  text-align: left;
+  color: var(--m3-on-surface);
+}
+
+.m3-pref-row:last-child {
+  border-bottom: none;
+}
+
+.m3-pref-row-title {
+  font-size: 14.5px;
+  font-weight: 500;
+}
+
+.m3-pref-row-sub {
+  font-size: 12.5px;
+  color: var(--m3-on-surface-var);
+  margin-top: 2px;
+}
+
+.m3-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 600;
+  background: var(--m3-primary);
+  color: #fff;
+}
+
+.m3-pill-btn.tonal {
+  background: var(--m3-surface-high);
+  color: var(--m3-on-surface);
+  border: 1px solid var(--m3-outline);
+}
+
+.m3-select {
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: var(--m3-surface-high);
+  color: var(--m3-on-surface);
+  border: 1px solid var(--m3-outline);
+  font-size: 13px;
+}
+
+/* ==================== FLOATING ACTION BUTTON (FAB) ==================== */
+.m3-fab {
+  position: fixed;
+  right: 16px;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+  height: 54px;
+  padding: 0 18px;
+  border-radius: 16px;
+  background: var(--m3-primary);
+  color: #fff;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  z-index: 20;
+  transition: transform 110ms ease;
+}
+
+.m3-fab:active {
+  transform: scale(0.94);
+}
+
+/* ==================== BOTTOM NAVIGATION BAR (M3) ==================== */
+.m3-navbar {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
+  background: var(--m3-surface);
+  border-top: 1px solid var(--m3-outline);
+  z-index: 15;
+}
+
+.m3-nav-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 0;
+  color: var(--m3-on-surface-var);
+}
+
+.m3-nav-pill {
+  width: 56px;
+  height: 30px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 160ms ease, transform 110ms ease;
+}
+
+.m3-nav-item:active .m3-nav-pill {
+  transform: scale(0.92);
+}
+
+.m3-nav-item.active {
+  color: var(--m3-on-surface);
+}
+
+.m3-nav-item.active .m3-nav-pill {
+  background: var(--m3-primary-container);
+  color: var(--m3-primary);
+}
+
+.m3-nav-label {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+/* ==================== MOBILE DETAIL & READER OVERRIDES ==================== */
+.m3-detail-wrap {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
+}
+
+.m3-detail-wrap .view-container {
+  padding: 12px 14px 32px;
+}
+
+.m3-detail-wrap .detail-hero {
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 18px 14px;
+  gap: 14px;
+}
+
+.m3-detail-wrap .detail-cover {
+  width: 140px;
+}
+
+.m3-detail-wrap .detail-actions {
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.m3-detail-wrap .chapter-row {
+  min-height: 52px;
+  padding: 10px 12px;
+}
+
+[data-platform='android'] .reader-hud-top {
+  top: calc(10px + env(safe-area-inset-top)) !important;
+  left: 10px !important;
+  right: 10px !important;
+  border-radius: 16px !important;
+}
+
+[data-platform='android'] .reader-hud-bottom {
+  bottom: calc(12px + env(safe-area-inset-bottom)) !important;
+  left: 10px !important;
+  right: 10px !important;
+  border-radius: 18px !important;
+  padding: 10px 12px !important;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+[data-platform='android'] .toast-container {
+  left: 14px;
+  right: 14px;
+  bottom: calc(82px + env(safe-area-inset-bottom));
+}
+
+[data-platform='android'] .toast-item {
+  max-width: none;
+  border-radius: 14px;
+}
