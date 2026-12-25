@@ -963,3 +963,87 @@
   gap: 14px;
   min-width: 0;
 }
+
+/* ==================== NATIVE ANDROID READER HUD & BOTTOM SHEET ==================== */
+[data-platform='android'] .reader-desktop-only {
+  display: none !important;
+}
+
+[data-platform='android'] .reader-hud-top {
+  top: calc(8px + env(safe-area-inset-top)) !important;
+  left: 10px !important;
+  right: 10px !important;
+  height: 54px !important;
+  min-height: 54px !important;
+  flex-wrap: nowrap !important;
+  padding: 0 10px !important;
+  border-radius: 16px !important;
+  background: rgba(20, 20, 26, 0.88) !important;
+}
+
+[data-platform='android'] .reader-hud-bottom {
+  bottom: calc(10px + env(safe-area-inset-bottom)) !important;
+  left: 10px !important;
+  right: 10px !important;
+  border-radius: 20px !important;
+  padding: 12px 12px 8px !important;
+  background: rgba(20, 20, 26, 0.92) !important;
+}
+
+[data-platform='android'] .reader-mobile-actions {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.reader-mobile-act-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px 2px;
+  border-radius: 12px;
+  color: rgba(255, 255, 255, 0.78);
+  font-size: 10.5px;
+  font-weight: 600;
+  transition: background 120ms ease, color 120ms ease, transform 100ms ease;
+}
+
+.reader-mobile-act-btn:active {
+  background: rgba(255, 255, 255, 0.12);
+  transform: scale(0.94);
+}
+
+.reader-mobile-act-btn.active {
+  background: rgba(var(--accent-rgb, 59, 130, 246), 0.24);
+  color: var(--accent, #8ab4f8);
+}
+
+[data-platform='android'] .reader-drawer {
+  top: auto !important;
+  bottom: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  width: 100% !important;
+  max-height: 76% !important;
+  border-left: none !important;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  border-top-left-radius: 24px;
+  border-top-right-radius: 24px;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: rgba(22, 22, 28, 0.98) !important;
+  animation: m3SheetUp 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes m3SheetUp {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}

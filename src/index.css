@@ -2184,6 +2184,10 @@ input[type='range']::-webkit-slider-thumb:hover {
   transform: scale(0.985);
 }
 
+.reader-mobile-actions {
+  display: none;
+}
+
 /* 9. Respect Windows 11 "Animation effects" (prefers-reduced-motion) */
 @media (prefers-reduced-motion: reduce) {
   *,

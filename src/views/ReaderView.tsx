@@ -753,8 +753,8 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     if (fitMode === 'contain') {
       return {
         ...base,
-        maxWidth: isSpread ? 'calc(50vw - 8px)' : 'calc(100vw - 16px)',
-        maxHeight: 'calc(100vh - 12px)',
+        maxWidth: isSpread ? 'calc(50% - 4px)' : '100%',
+        maxHeight: '100%',
         objectFit: 'contain',
       };
     }
@@ -827,6 +827,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           {/* Mode Switcher */}
           <div
+            className="reader-desktop-only"
             style={{
               display: 'flex',
               background: 'rgba(255,255,255,0.08)',
@@ -863,7 +864,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           </div>
 
           <button
-            className="reader-hud-btn"
+            className="reader-hud-btn reader-desktop-only"
             style={{ width: 'auto', padding: '0 9px', fontSize: 11.5, fontWeight: 650, gap: 5 }}
             onClick={() => setDirection((d) => (d === 'rtl' ? 'ltr' : 'rtl'))}
             title="Toggle RTL / LTR (R)"
@@ -873,7 +874,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           </button>
 
           <button
-            className={`reader-hud-btn ${autoSlide ? 'active' : ''}`}
+            className={`reader-hud-btn reader-desktop-only ${autoSlide ? 'active' : ''}`}
             style={{ width: 'auto', padding: '0 9px', fontSize: 11.5, fontWeight: 650, gap: 5 }}
             onClick={() => {
               const next = !autoSlide;
@@ -894,7 +895,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
             <Bookmark size={16} fill={isBookmarked ? 'currentColor' : 'none'} />
           </button>
           <button
-            className={`reader-hud-btn ${showThumbStrip ? 'active' : ''}`}
+            className={`reader-hud-btn reader-desktop-only ${showThumbStrip ? 'active' : ''}`}
             onClick={() => setShowThumbStrip((v) => !v)}
             title="Page thumbnails (T)"
           >
@@ -915,14 +916,14 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
             <SlidersHorizontal size={16} />
           </button>
           <button
-            className="reader-hud-btn"
+            className="reader-hud-btn reader-desktop-only"
             onClick={() => setShowShortcuts(true)}
             title="Shortcuts (?)"
           >
             <Keyboard size={16} />
           </button>
           <button
-            className="reader-hud-btn"
+            className="reader-hud-btn reader-desktop-only"
             onClick={toggleFullscreen}
             title="Toggle fullscreen (F)"
           >
@@ -1267,7 +1268,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
             />
 
             {/* Quick Zoom */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+            <div className="reader-desktop-only" style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
               <button
                 className="reader-hud-btn"
                 style={{ width: 28, height: 28 }}
@@ -1304,6 +1305,50 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
               onClick={() => nextChapter && setCurrentChapterId(nextChapter.id)}
             >
               <ChevronRight size={18} />
+            </button>
+          </div>
+
+          <div className="reader-mobile-actions">
+            <button
+              className="reader-mobile-act-btn"
+              onClick={() =>
+                setMode((m) => (m === 'single' ? 'double' : m === 'double' ? 'webtoon' : 'single'))
+              }
+            >
+              {mode === 'single' ? <BookOpen size={17} /> : mode === 'double' ? <Columns2 size={17} /> : <Rows3 size={17} />}
+              <span>{mode === 'single' ? 'Single' : mode === 'double' ? 'Spread' : 'Webtoon'}</span>
+            </button>
+            <button
+              className="reader-mobile-act-btn"
+              onClick={() => setDirection((d) => (d === 'rtl' ? 'ltr' : 'rtl'))}
+            >
+              <ArrowLeftRight size={17} />
+              <span>{direction.toUpperCase()}</span>
+            </button>
+            <button
+              className={`reader-mobile-act-btn ${autoSlide ? 'active' : ''}`}
+              onClick={() => {
+                const next = !autoSlide;
+                setAutoSlide(next);
+                toast(next ? `Auto-slide started (${autoSlideSec}s)` : 'Auto-slide paused', 'info');
+              }}
+            >
+              {autoSlide ? <Pause size={17} /> : <Play size={17} />}
+              <span>{autoSlide ? `${autoSlideSec}s` : 'Auto'}</span>
+            </button>
+            <button
+              className={`reader-mobile-act-btn ${showThumbStrip ? 'active' : ''}`}
+              onClick={() => setShowThumbStrip((v) => !v)}
+            >
+              <Grid2x2 size={17} />
+              <span>Pages</span>
+            </button>
+            <button
+              className={`reader-mobile-act-btn ${drawer === 'settings' ? 'active' : ''}`}
+              onClick={() => setDrawer((d) => (d === 'settings' ? 'none' : 'settings'))}
+            >
+              <SlidersHorizontal size={17} />
+              <span>Settings</span>
             </button>
           </div>
         </footer>
