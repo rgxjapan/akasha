@@ -1142,3 +1142,11 @@
   font-size: 12.5px;
   padding: 0 10px;
 }
+
+[data-platform='android'] .reader-stage:not(.webtoon) {
+  touch-action: none;
+}
+
+[data-platform='android'] .reader-stage.webtoon {
+  touch-action: pan-y pinch-zoom;
+}

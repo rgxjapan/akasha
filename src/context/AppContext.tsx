@@ -695,7 +695,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!alive) return;
       setSystemInfo(info);
       setSettings(cfg);
-      setSysIsDark(info.isDark);
+      const onAndroid =
+        info.platform === 'android' ||
+        (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent));
+      setSysIsDark(
+        onAndroid && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(prefers-color-scheme: dark)').matches
+          : info.isDark
+      );
       setSysAccent(info.accentColor || '#3B82F6');
       await refreshAll();
       if (alive) setReady(true);
@@ -714,8 +721,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const offLib = window.akasha.onLibraryChanged(() => {
       refreshAll().catch(() => {});
     });
+    const isAndroidUa = typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+    const mq =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-color-scheme: dark)')
+        : null;
+    const onMediaTheme = (e: MediaQueryListEvent) => {
+      if (isAndroidUa) setSysIsDark(e.matches);
+    };
+    mq?.addEventListener('change', onMediaTheme);
+
     const offTheme = window.akasha.onThemeChanged((info) => {
-      setSysIsDark(info.isDark);
+      if (!isAndroidUa) setSysIsDark(info.isDark);
       if (info.accentColor) setSysAccent(info.accentColor);
     });
 
@@ -724,6 +741,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       offScan();
       offLib();
       offTheme();
+      mq?.removeEventListener('change', onMediaTheme);
     };
   }, [refreshAll, toast]);
 

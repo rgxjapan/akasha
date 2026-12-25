@@ -656,8 +656,10 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     }
   };
 
-  // Stage click zones & touch swipe
+  // Stage click zones, pinch-to-zoom, pan & touch swipe
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const pinchRef = useRef<{ dist: number; startZoom: number } | null>(null);
+  const touchPanRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
   const swipedRef = useRef(false);
   const hudClickTimerRef = useRef<number | null>(null);
 
@@ -683,18 +685,64 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   };
 
   const onTouchStartStage = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (e.touches.length === 1 && zoom <= 1.05 && mode !== 'webtoon') {
-      touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    if (e.touches.length === 2) {
+      cancelHudToggle();
+      touchStartRef.current = null;
+      touchPanRef.current = null;
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      pinchRef.current = { dist: Math.max(1, dist), startZoom: zoom };
+      return;
+    }
+    if (e.touches.length === 1) {
+      if (zoom > 1.05) {
+        touchPanRef.current = {
+          x: e.touches[0].clientX,
+          y: e.touches[0].clientY,
+          panX: pan.x,
+          panY: pan.y,
+        };
+      } else if (mode !== 'webtoon') {
+        touchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+      }
     }
   };
+
+  const onTouchMoveStage = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length === 2 && pinchRef.current) {
+      swipedRef.current = true;
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      const next = Math.min(4, Math.max(1, +(pinchRef.current.startZoom * (dist / pinchRef.current.dist)).toFixed(3)));
+      setZoom(next);
+      if (next <= 1.03) setPan({ x: 0, y: 0 });
+      return;
+    }
+    if (e.touches.length === 1 && touchPanRef.current) {
+      const dx = e.touches[0].clientX - touchPanRef.current.x;
+      const dy = e.touches[0].clientY - touchPanRef.current.y;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) swipedRef.current = true;
+      setPan({ x: touchPanRef.current.panX + dx, y: touchPanRef.current.panY + dy });
+    }
+  };
+
   const onTouchEndStage = (e: React.TouchEvent<HTMLDivElement>) => {
+    if (e.touches.length < 2) {
+      pinchRef.current = null;
+    }
+    touchPanRef.current = null;
     const start = touchStartRef.current;
     touchStartRef.current = null;
     if (!start || e.changedTouches.length !== 1 || zoom > 1.05 || mode === 'webtoon') return;
     const dx = e.changedTouches[0].clientX - start.x;
     const dy = e.changedTouches[0].clientY - start.y;
-    if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.3) {
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.2) {
       swipedRef.current = true;
+      cancelHudToggle();
       if (dx < 0) {
         if (direction === 'rtl') goPrev();
         else goNext();
@@ -1066,6 +1114,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
           className="reader-stage"
           onClick={handleStageClick}
           onTouchStart={onTouchStartStage}
+          onTouchMove={onTouchMoveStage}
           onTouchEnd={onTouchEndStage}
           onDoubleClick={(e) => {
             cancelHudToggle();
