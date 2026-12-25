@@ -559,14 +559,6 @@ export function MobileApp() {
             <div className="m3-topbar-title">
               <h1>{tabTitle[tab]}</h1>
             </div>
-            <button
-              className={`m3-mode-chip ${isOnline ? 'online' : ''}`}
-              onClick={() => setAppMode(isOnline ? 'local' : 'online')}
-              title="Switch Local / Online"
-            >
-              {isOnline ? <Globe size={14} /> : <HardDrive size={14} />}
-              <span>{isOnline ? 'Online' : 'Local'}</span>
-            </button>
             {!isOnline && (
               <button
                 className="m3-icon-btn"
@@ -578,6 +570,14 @@ export function MobileApp() {
                 <RefreshCw size={19} className={isScanning ? 'spin' : ''} />
               </button>
             )}
+            <button
+              className={`m3-mode-chip ${isOnline ? 'online' : ''}`}
+              onClick={() => setAppMode(isOnline ? 'local' : 'online')}
+              title="Switch Local / Online"
+            >
+              {isOnline ? <Globe size={14} /> : <HardDrive size={14} />}
+              <span>{isOnline ? 'Online' : 'Local'}</span>
+            </button>
             <button className="m3-icon-btn" onClick={() => setSearchOpen(true)} aria-label="Search">
               <Search size={20} />
             </button>
