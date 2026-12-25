@@ -10,9 +10,11 @@ import { isTauriRuntime } from '@/lib/akashaBridge';
  * theme-aware glyphs). The title bar and reader HUD already reserve 144px on the right for them.
  */
 export function WindowControls() {
-  const { resolvedTheme, activeReaderChapter, activeOnlineReader } = useApp();
+  const { resolvedTheme, activeReaderChapter, activeOnlineReader, systemInfo } = useApp();
   const [maximized, setMaximized] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+
+  if (systemInfo?.platform === 'android') return null;
 
   useEffect(() => {
     if (!isTauriRuntime()) return;

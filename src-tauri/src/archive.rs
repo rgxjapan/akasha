@@ -166,6 +166,7 @@ pub fn list_chapter_pages(format: &str, target_path: &str) -> CachedArchiveInfo 
         "folder" => list_folder(path, mtime_ms),
         "cbz" => list_zip(path, mtime_ms),
         "cb7" => list_7z(path, mtime_ms),
+        #[cfg(not(target_os = "android"))]
         "cbr" => list_rar(path, mtime_ms),
         _ => CachedArchiveInfo {
             mtime_ms,
@@ -273,6 +274,7 @@ fn list_7z(path: &Path, mtime_ms: u128) -> CachedArchiveInfo {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn list_rar(path: &Path, mtime_ms: u128) -> CachedArchiveInfo {
     let mut pages = Vec::new();
     let mut comic_info_xml = None;
@@ -356,6 +358,7 @@ pub fn read_chapter_page(format: &str, target_path: &str, page_name: &str) -> Op
             });
             out
         }
+        #[cfg(not(target_os = "android"))]
         "cbr" => {
             let mut archive = unrar::Archive::new(target_path).open_for_processing().ok()?;
             let target_norm = page_name.replace('\\', "/");

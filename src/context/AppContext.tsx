@@ -1051,13 +1051,20 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const addLibraryFolder = useCallback(async () => {
-    const folder = await window.akasha.pickFolder();
+    let folder = await window.akasha.pickFolder();
+    if (!folder && systemInfo?.platform === 'android') {
+      const entered = window.prompt(
+        'Enter Android folder path containing your manga/comics:',
+        '/storage/emulated/0/Download'
+      );
+      folder = entered?.trim() || null;
+    }
     if (!folder) return;
     toast(`Scanning ${folder}...`, 'info');
     await window.akasha.addLibrary(folder);
     toast('Library folder added', 'success');
     await refreshAll();
-  }, [refreshAll, toast]);
+  }, [refreshAll, systemInfo?.platform, toast]);
 
   const scanAllLibraries = useCallback(
     async (forceCovers = false) => {

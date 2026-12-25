@@ -175,7 +175,7 @@ export default function App() {
   };
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-platform={systemInfo?.platform ?? 'win32'}>
       <TitleBar />
       <div className="app-body">
         <Sidebar />

@@ -247,9 +247,13 @@ fn open_in_shell(target: &str) {
     {
         let _ = std::process::Command::new("open").arg(target).spawn();
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
     {
         let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = target;
     }
 }
 
@@ -266,11 +270,15 @@ fn reveal_in_file_manager(target: &Path) {
     {
         let _ = std::process::Command::new("open").arg("-R").arg(target).spawn();
     }
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))]
     {
         if let Some(parent) = target.parent() {
             let _ = std::process::Command::new("xdg-open").arg(parent).spawn();
         }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = target;
     }
 }
 
@@ -281,7 +289,7 @@ fn system_get_info(app: AppHandle, window: WebviewWindow) -> SystemInfo {
     SystemInfo {
         is_dark: system_prefers_dark(Some(&window)),
         accent_color: system_accent_hex(),
-        platform: "win32".to_string(),
+        platform: if cfg!(target_os = "android") { "android" } else { "win32" }.to_string(),
         app_version: app.package_info().version.to_string(),
         demo_library_available: false,
         demo_library_path: None,
@@ -295,10 +303,18 @@ fn window_set_title_bar_theme(window: WebviewWindow, is_dark: bool) {
 
 #[tauri::command]
 fn window_toggle_fullscreen(window: WebviewWindow) -> bool {
-    let next = !window.is_fullscreen().unwrap_or(false);
-    let _ = window.set_fullscreen(next);
-    let _ = window.emit("window:fullscreenChanged", next);
-    next
+    #[cfg(not(target_os = "android"))]
+    {
+        let next = !window.is_fullscreen().unwrap_or(false);
+        let _ = window.set_fullscreen(next);
+        let _ = window.emit("window:fullscreenChanged", next);
+        return next;
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = window;
+        false
+    }
 }
 
 #[tauri::command]
@@ -308,17 +324,28 @@ fn window_is_fullscreen(window: WebviewWindow) -> bool {
 
 #[tauri::command]
 fn window_minimize(window: WebviewWindow) {
+    #[cfg(not(target_os = "android"))]
     let _ = window.minimize();
+    #[cfg(target_os = "android")]
+    let _ = window;
 }
 
 #[tauri::command]
 fn window_toggle_maximize(window: WebviewWindow) -> bool {
-    if window.is_maximized().unwrap_or(false) {
-        let _ = window.unmaximize();
+    #[cfg(not(target_os = "android"))]
+    {
+        if window.is_maximized().unwrap_or(false) {
+            let _ = window.unmaximize();
+            return false;
+        } else {
+            let _ = window.maximize();
+            return true;
+        }
+    }
+    #[cfg(target_os = "android")]
+    {
+        let _ = window;
         false
-    } else {
-        let _ = window.maximize();
-        true
     }
 }
 
@@ -344,29 +371,43 @@ fn shell_open_external(url: String) {
 
 #[tauri::command]
 async fn dialog_pick_folder() -> Option<String> {
-    blocking(|| {
-        rfd::FileDialog::new()
-            .set_title("Select Manga / Comics Library Folder")
-            .pick_folder()
-            .map(|p| p.to_string_lossy().to_string())
-    })
-    .await
-    .ok()
-    .flatten()
+    #[cfg(not(target_os = "android"))]
+    {
+        blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Select Manga / Comics Library Folder")
+                .pick_folder()
+                .map(|p| p.to_string_lossy().to_string())
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+    #[cfg(target_os = "android")]
+    {
+        None
+    }
 }
 
 #[tauri::command]
 async fn dialog_pick_image_file() -> Option<String> {
-    blocking(|| {
-        rfd::FileDialog::new()
-            .set_title("Choose Custom Cover Image")
-            .add_filter("Images", &["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp"])
-            .pick_file()
-            .map(|p| p.to_string_lossy().to_string())
-    })
-    .await
-    .ok()
-    .flatten()
+    #[cfg(not(target_os = "android"))]
+    {
+        blocking(|| {
+            rfd::FileDialog::new()
+                .set_title("Choose Custom Cover Image")
+                .add_filter("Images", &["jpg", "jpeg", "png", "webp", "avif", "gif", "bmp"])
+                .pick_file()
+                .map(|p| p.to_string_lossy().to_string())
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+    #[cfg(target_os = "android")]
+    {
+        None
+    }
 }
 
 // ==================== SETTINGS ====================
@@ -1335,15 +1376,24 @@ fn online_favs_toggle(state: State<'_, AppState>, item: OnlineMangaItem) -> bool
 async fn online_favs_import(state: State<'_, AppState>, file_path: Option<String>) -> CmdResult<OnlineFollowImportResult> {
     let picked = match file_path.filter(|p| !p.trim().is_empty()) {
         Some(p) => Some(PathBuf::from(p)),
-        None => blocking(|| {
-            rfd::FileDialog::new()
-                .set_title("Import Online Follow List (CSV or MAL XML)")
-                .add_filter("Follow Lists (CSV, XML)", &["csv", "xml", "txt"])
-                .pick_file()
-        })
-        .await
-        .ok()
-        .flatten(),
+        None => {
+            #[cfg(not(target_os = "android"))]
+            {
+                blocking(|| {
+                    rfd::FileDialog::new()
+                        .set_title("Import Online Follow List (CSV or MAL XML)")
+                        .add_filter("Follow Lists (CSV, XML)", &["csv", "xml", "txt"])
+                        .pick_file()
+                })
+                .await
+                .ok()
+                .flatten()
+            }
+            #[cfg(target_os = "android")]
+            {
+                None
+            }
+        }
     };
     let Some(path) = picked else {
         return Ok(OnlineFollowImportResult { cancelled: true, ..Default::default() });
@@ -1364,6 +1414,7 @@ async fn online_favs_export(state: State<'_, AppState>, format: String) -> CmdRe
     let favorites = state.db.get_online_favorites();
     let is_xml = format.eq_ignore_ascii_case("xml");
     let default_name = if is_xml { "akasha-follow-list.xml" } else { "akasha-follow-list.csv" };
+    #[cfg(not(target_os = "android"))]
     let picked = blocking(move || {
         let mut dlg = rfd::FileDialog::new()
             .set_title("Export Online Follow List")
@@ -1378,6 +1429,8 @@ async fn online_favs_export(state: State<'_, AppState>, format: String) -> CmdRe
     .await
     .ok()
     .flatten();
+    #[cfg(target_os = "android")]
+    let picked = Some(state.app_data_dir.join(default_name));
     let Some(path) = picked else {
         return Ok(None);
     };
@@ -1761,6 +1814,7 @@ fn dirs_roaming() -> Option<PathBuf> {
 
 // ==================== APP ====================
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http = reqwest::Client::builder()
         .user_agent(USER_AGENT)
@@ -1769,16 +1823,20 @@ pub fn run() {
         .build()
         .expect("Failed to build HTTP client");
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default().plugin(tauri_plugin_process::init());
+
+    #[cfg(not(target_os = "android"))]
+    let builder = builder
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
                 let _ = window.show();
                 let _ = window.set_focus();
             }
-        }))
+        }));
+
+    builder
         .register_asynchronous_uri_scheme_protocol("akasha", |ctx, request, responder| {
             let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn(async move {

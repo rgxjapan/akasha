@@ -6,6 +6,9 @@ import { relaunch } from '@tauri-apps/plugin-process';
 export type AppUpdate = Update;
 
 export async function checkForAppUpdate(): Promise<Update | null> {
+  if (typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent)) {
+    return null;
+  }
   try {
     const update = await check();
     return update ?? null;
