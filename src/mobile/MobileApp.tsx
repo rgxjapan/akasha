@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowLeft,
   Bookmark,
   BookOpen,
   CheckCircle2,
+  ChevronRight,
   Compass,
+  Database,
   Download,
   Eye,
   EyeOff,
@@ -14,16 +16,19 @@ import {
   HardDrive,
   Heart,
   Home,
+  Info,
   Layers,
   Loader2,
   MoreHorizontal,
   MoreVertical,
+  Palette,
   Pencil,
   Play,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
@@ -60,10 +65,10 @@ import { MetadataModal } from '@/components/MetadataModal';
 import { CollectionModal } from '@/components/CollectionModal';
 import { ToastContainer } from '@/components/ToastContainer';
 import { DownloadQueueDrawer } from '@/components/DownloadQueueDrawer';
-import appIcon from '../../resources/icon.png';
 import './mobile.css';
 
 type MobileTab = 'home' | 'library' | 'favorites' | 'bookmarks' | 'more';
+type MoreSection = 'hub' | 'collections' | 'appearance' | 'reader' | 'library' | 'online' | 'storage';
 type LibFilter = 'all' | 'reading' | 'unread' | 'completed';
 type LibSort = 'added' | 'title' | 'recent' | 'chapters' | 'rating';
 
@@ -139,13 +144,13 @@ export function MobileApp() {
   } = useApp();
 
   const [tab, setTab] = useState<MobileTab>('home');
+  const [moreSection, setMoreSection] = useState<MoreSection>('hub');
   const [searchOpen, setSearchOpen] = useState(false);
   const [libFilter, setLibFilter] = useState<LibFilter>('all');
   const [libSort, setLibSort] = useState<LibSort>('added');
   const [libFormat, setLibFormat] = useState<'all' | ChapterFormat>('all');
   const [libCollectionId, setLibCollectionId] = useState<number | 'all'>('all');
   const [sheetSeries, setSheetSeries] = useState<Series | null>(null);
-  const [showCollectionsPanel, setShowCollectionsPanel] = useState(false);
 
   // Online browse state
   const [onlineSource, setOnlineSource] = useState<OnlineSource>('anilist');
@@ -161,6 +166,8 @@ export function MobileApp() {
   // Maintenance & reports in More tab
   const [cacheBreakdown, setCacheBreakdown] = useState<CacheBreakdown | null>(null);
   const [scanReports, setScanReports] = useState<ScanReport[]>([]);
+
+  const longPressTimer = useRef<number | null>(null);
 
   const isOnline = appMode === 'online';
   const inDetail = selectedSeriesId !== null || selectedOnlineItem !== null;
@@ -187,6 +194,8 @@ export function MobileApp() {
   useEffect(() => {
     if (tab === 'more') {
       refreshMoreData();
+    } else {
+      setMoreSection('hub');
     }
   }, [tab, refreshMoreData]);
 
@@ -324,7 +333,7 @@ export function MobileApp() {
 
   const handleImportFollowList = async () => {
     const path = window.prompt(
-      'Enter path to CSV or MAL XML file on your phone:',
+      'Enter path to CSV or MAL XML file:',
       '/storage/emulated/0/Download/akasha-follow-list.csv'
     );
     if (!path?.trim()) return;
@@ -352,13 +361,34 @@ export function MobileApp() {
     );
   }
 
+  const startLongPress = (s: Series) => {
+    if (longPressTimer.current) window.clearTimeout(longPressTimer.current);
+    longPressTimer.current = window.setTimeout(() => {
+      setSheetSeries(s);
+    }, 420);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimer.current) {
+      window.clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
+
   const renderPosterCard = (s: Series) => {
     const img = coverUrl(s.coverPath);
     const pct = getSeriesProgressPct(s);
     const done = isSeriesCompleted(s);
     const unread = Math.max(0, s.chapterCount - s.readChapterCount);
     return (
-      <div key={s.id} className="m3-poster-card" onClick={() => openSeries(s.id)}>
+      <div
+        key={s.id}
+        className="m3-poster-card"
+        onClick={() => openSeries(s.id)}
+        onTouchStart={() => startLongPress(s)}
+        onTouchEnd={cancelLongPress}
+        onTouchMove={cancelLongPress}
+      >
         {img ? (
           <img src={img} alt={s.title} loading="lazy" decoding="async" />
         ) : (
@@ -367,24 +397,24 @@ export function MobileApp() {
           </div>
         )}
         <div className="m3-poster-badges">
-          <div style={{ display: 'flex', gap: 4 }}>
+          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
             {!done && unread > 0 && <span className="m3-badge accent">{unread}</span>}
             {done && <span className="m3-badge">Done</span>}
             {s.isNsfw && <span className="m3-badge nsfw">18+</span>}
+            {s.isFavorite && <Heart size={12} fill="#f43f5e" color="#f43f5e" />}
           </div>
-          {s.isFavorite && <Heart size={13} fill="#f43f5e" color="#f43f5e" />}
+          <button
+            className="m3-card-top-btn"
+            aria-label="Series actions"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSheetSeries(s);
+            }}
+          >
+            <MoreVertical size={14} />
+          </button>
         </div>
-        <button
-          className="m3-card-menu-btn"
-          aria-label="Series actions"
-          onClick={(e) => {
-            e.stopPropagation();
-            setSheetSeries(s);
-          }}
-        >
-          <MoreVertical size={15} />
-        </button>
-        <div className="m3-poster-gradient" style={{ paddingRight: 34 }}>
+        <div className="m3-poster-gradient">
           <div className="m3-poster-title">{s.title}</div>
           {pct > 0 && !done && (
             <div className="m3-progress-track" style={{ marginTop: 4 }}>
@@ -408,24 +438,36 @@ export function MobileApp() {
           </div>
         )}
         <div className="m3-poster-badges">
-          <span className="m3-badge">{item.source}</span>
-          {item.isNsfw && <span className="m3-badge nsfw">18+</span>}
+          <div style={{ display: 'flex', gap: 4 }}>
+            <span className="m3-badge">{item.source}</span>
+            {item.isNsfw && <span className="m3-badge nsfw">18+</span>}
+          </div>
+          <button
+            className="m3-card-top-btn"
+            aria-label="Toggle follow"
+            onClick={(e) => {
+              e.stopPropagation();
+              void toggleOnlineFavorite(item);
+            }}
+          >
+            <Heart size={13} fill={fav ? '#f43f5e' : 'none'} color={fav ? '#f43f5e' : '#fff'} />
+          </button>
         </div>
-        <button
-          className="m3-card-menu-btn"
-          aria-label="Toggle follow"
-          onClick={(e) => {
-            e.stopPropagation();
-            void toggleOnlineFavorite(item);
-          }}
-        >
-          <Heart size={14} fill={fav ? '#f43f5e' : 'none'} color={fav ? '#f43f5e' : '#fff'} />
-        </button>
-        <div className="m3-poster-gradient" style={{ paddingRight: 34 }}>
+        <div className="m3-poster-gradient">
           <div className="m3-poster-title">{item.title}</div>
         </div>
       </div>
     );
+  };
+
+  const moreSubTitle: Record<MoreSection, string> = {
+    hub: 'More & Settings',
+    collections: 'Collections',
+    appearance: 'Appearance',
+    reader: 'Reader Settings',
+    library: 'Library & Storage',
+    online: 'Online & Sync',
+    storage: 'Cache & Scan History',
   };
 
   const tabTitle: Record<MobileTab, string> = isOnline
@@ -434,21 +476,21 @@ export function MobileApp() {
         library: 'Browse',
         favorites: 'Following',
         bookmarks: 'Saved',
-        more: 'Settings',
+        more: moreSubTitle[moreSection],
       }
     : {
         home: 'Akasha',
         library: 'Library',
         favorites: 'Favorites',
         bookmarks: 'Bookmarks',
-        more: 'More',
+        more: moreSubTitle[moreSection],
       };
 
   const hasDemo = libraries.some((l) => l.isDemo);
 
   return (
     <div className="m3-shell" data-platform="android">
-      {/* Top App Bar */}
+      {/* Clean Material 3 Top App Bar */}
       <header className="m3-topbar">
         {inDetail ? (
           <>
@@ -457,6 +499,19 @@ export function MobileApp() {
             </button>
             <div className="m3-topbar-title">
               <h1>{selectedOnlineItem?.title ?? 'Series Details'}</h1>
+            </div>
+          </>
+        ) : tab === 'more' && moreSection !== 'hub' ? (
+          <>
+            <button
+              className="m3-icon-btn"
+              onClick={() => setMoreSection('hub')}
+              aria-label="Back to settings"
+            >
+              <ArrowLeft size={22} />
+            </button>
+            <div className="m3-topbar-title">
+              <h1>{moreSubTitle[moreSection]}</h1>
             </div>
           </>
         ) : searchOpen ? (
@@ -487,25 +542,16 @@ export function MobileApp() {
         ) : (
           <>
             <div className="m3-topbar-title">
-              <img src={appIcon} alt="Akasha" />
               <h1>{tabTitle[tab]}</h1>
             </div>
-            <div className="m3-mode-pill" role="group" aria-label="Mode">
-              <button
-                className={`m3-mode-btn ${!isOnline ? 'active' : ''}`}
-                onClick={() => setAppMode('local')}
-              >
-                <HardDrive size={13} />
-                Local
-              </button>
-              <button
-                className={`m3-mode-btn ${isOnline ? 'active' : ''}`}
-                onClick={() => setAppMode('online')}
-              >
-                <Globe size={13} />
-                Online
-              </button>
-            </div>
+            <button
+              className={`m3-mode-chip ${isOnline ? 'online' : ''}`}
+              onClick={() => setAppMode(isOnline ? 'local' : 'online')}
+              title="Switch Local / Online"
+            >
+              {isOnline ? <Globe size={14} /> : <HardDrive size={14} />}
+              <span>{isOnline ? 'Online' : 'Local'}</span>
+            </button>
             <button className="m3-icon-btn" onClick={() => setSearchOpen(true)} aria-label="Search">
               <Search size={20} />
             </button>
@@ -624,13 +670,13 @@ export function MobileApp() {
                 {recentSeries.length > 0 ? (
                   <div className="m3-grid">{recentSeries.map(renderPosterCard)}</div>
                 ) : (
-                  <div className="m3-pref-group" style={{ padding: 20, textAlign: 'center' }}>
+                  <div className="m3-pref-group" style={{ padding: 22, textAlign: 'center' }}>
                     <BookOpen size={36} color="var(--m3-primary)" style={{ marginBottom: 8 }} />
                     <div style={{ fontSize: 16, fontWeight: 600, marginBottom: 6 }}>
                       No local manga yet
                     </div>
                     <div style={{ fontSize: 13, color: 'var(--m3-on-surface-var)', marginBottom: 14 }}>
-                      Add a folder from your phone storage (CBZ, CB7, PDF, or image folders) or switch to Online mode above.
+                      Add a folder from storage (CBZ, CB7, PDF, or images) or switch to Online mode.
                     </div>
                     <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
                       <button className="m3-pill-btn" onClick={() => void addLibraryFolder()}>
@@ -669,7 +715,7 @@ export function MobileApp() {
                       </button>
                     ))}
                   </div>
-                  <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+                  <div className="m3-filter-row">
                     <select
                       className="m3-select"
                       value={libSort}
@@ -737,7 +783,7 @@ export function MobileApp() {
             <div className="m3-list">
               {bookmarks.length === 0 ? (
                 <div style={{ textAlign: 'center', padding: '48px 16px', color: 'var(--m3-on-surface-var)' }}>
-                  No bookmarks yet. Tap the bookmark button while reading to save a page.
+                  No bookmarks yet. Tap the bookmark icon while reading to save a page.
                 </div>
               ) : (
                 bookmarks.map((bm) => {
@@ -781,7 +827,7 @@ export function MobileApp() {
             </div>
           )}
 
-          {/* ONLINE DISCOVER (HOME) */}
+          {/* ONLINE DISCOVER */}
           {isOnline && tab === 'home' && (
             <>
               {onlineHistory.length > 0 && (
@@ -791,7 +837,7 @@ export function MobileApp() {
                   </div>
                   <div className="m3-carousel">
                     {onlineHistory.slice(0, 12).map((h) => (
-                      <div key={h.itemKey} className="m3-continue-card" style={{ position: 'relative' }}>
+                      <div key={h.itemKey} className="m3-continue-card">
                         <button
                           style={{ display: 'flex', gap: 10, alignItems: 'center', flex: 1, minWidth: 0, textAlign: 'left' }}
                           onClick={() => {
@@ -860,7 +906,7 @@ export function MobileApp() {
                     </div>
                   ) : (
                     <div style={{ fontSize: 12.5, color: 'var(--m3-on-surface-var)' }}>
-                      Tap "Check Now" to scan your {onlineFavorites.length} followed manga for new chapters.
+                      Tap "Check Now" to check {onlineFavorites.length} followed series for new chapters.
                     </div>
                   )}
                 </section>
@@ -914,27 +960,29 @@ export function MobileApp() {
           {isOnline && tab === 'library' && (
             <>
               <div className="m3-chips">
-                {(['anilist', 'mangadex', 'comick', 'weebcentral', 'mangapill', 'nhentai'] as OnlineSource[]).map((src) => (
-                  <button
-                    key={src}
-                    className={`m3-chip ${onlineSource === src ? 'active' : ''}`}
-                    onClick={() => setOnlineSource(src)}
-                  >
-                    {src === 'anilist'
-                      ? 'AniList'
-                      : src === 'mangadex'
-                      ? 'MangaDex'
-                      : src === 'comick'
-                      ? 'ComicK'
-                      : src === 'weebcentral'
-                      ? 'WeebCentral'
-                      : src === 'mangapill'
-                      ? 'MangaPill'
-                      : 'nhentai'}
-                  </button>
-                ))}
+                {(['anilist', 'mangadex', 'comick', 'weebcentral', 'mangapill', 'nhentai'] as OnlineSource[]).map(
+                  (src) => (
+                    <button
+                      key={src}
+                      className={`m3-chip ${onlineSource === src ? 'active' : ''}`}
+                      onClick={() => setOnlineSource(src)}
+                    >
+                      {src === 'anilist'
+                        ? 'AniList'
+                        : src === 'mangadex'
+                        ? 'MangaDex'
+                        : src === 'comick'
+                        ? 'ComicK'
+                        : src === 'weebcentral'
+                        ? 'WeebCentral'
+                        : src === 'mangapill'
+                        ? 'MangaPill'
+                        : 'nhentai'}
+                    </button>
+                  )
+                )}
               </div>
-              <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
+              <div className="m3-filter-row">
                 <select
                   className="m3-select"
                   value={onlineSort}
@@ -983,7 +1031,7 @@ export function MobileApp() {
             </>
           )}
 
-          {/* ONLINE FOLLOWING (FAVORITES) */}
+          {/* ONLINE FOLLOWING */}
           {isOnline && tab === 'favorites' && (
             <>
               <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>
@@ -1022,7 +1070,7 @@ export function MobileApp() {
             </>
           )}
 
-          {/* ONLINE SAVED (BOOKMARKS) */}
+          {/* ONLINE SAVED */}
           {isOnline && tab === 'bookmarks' && (
             <div className="m3-list">
               {onlineBookmarks.length === 0 ? (
@@ -1068,517 +1116,535 @@ export function MobileApp() {
             </div>
           )}
 
-          {/* MORE / ALL SETTINGS */}
+          {/* MORE / CATEGORIZED SETTINGS HUB */}
           {tab === 'more' && settings && (
             <>
-              {/* Collections */}
-              <div className="m3-pref-group-title">Collections</div>
-              <div className="m3-pref-group">
-                <button
-                  className="m3-pref-row"
-                  onClick={() => setShowCollectionsPanel((v) => !v)}
-                >
-                  <div>
-                    <div className="m3-pref-row-title">Manage Collections ({collections.length})</div>
-                    <div className="m3-pref-row-sub">Create, filter, or delete collections</div>
-                  </div>
-                  <Layers size={18} color="var(--m3-primary)" />
-                </button>
-                {showCollectionsPanel && (
-                  <div style={{ padding: '10px 14px 14px', borderTop: '1px solid var(--m3-outline)' }}>
-                    <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 10 }}>
-                      <button className="m3-pill-btn" onClick={() => void handleCreateCollection()}>
-                        <Plus size={15} /> New Collection
-                      </button>
-                    </div>
-                    {collections.length === 0 ? (
-                      <div style={{ fontSize: 13, color: 'var(--m3-on-surface-var)' }}>
-                        No collections yet.
-                      </div>
-                    ) : (
-                      collections.map((c) => (
-                        <div
-                          key={c.id}
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            padding: '8px 0',
-                            borderBottom: '1px solid var(--m3-outline)',
-                          }}
-                        >
-                          <button
-                            style={{ textAlign: 'left', flex: 1 }}
-                            onClick={() => {
-                              setAppMode('local');
-                              setLibCollectionId(c.id);
-                              setTab('library');
-                            }}
-                          >
-                            <div style={{ fontWeight: 600, fontSize: 14 }}>{c.name}</div>
-                            <div style={{ fontSize: 12, color: 'var(--m3-on-surface-var)' }}>
-                              {c.seriesCount} series
-                            </div>
-                          </button>
-                          <button
-                            className="m3-icon-btn"
-                            onClick={async () => {
-                              await window.akasha.deleteCollection(c.id);
-                              await refreshAll();
-                              toast('Collection deleted', 'info');
-                            }}
-                          >
-                            <Trash2 size={16} color="var(--m3-danger)" />
-                          </button>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Appearance */}
-              <div className="m3-pref-group-title">Appearance</div>
-              <div className="m3-pref-group">
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Theme</div>
-                    <div className="m3-pref-row-sub">Material You Dark or Light</div>
-                  </div>
-                  <select
-                    className="m3-select"
-                    value={settings.theme}
-                    onChange={(e) => void updateSettings({ theme: e.target.value as ThemeMode })}
-                  >
-                    <option value="system">System</option>
-                    <option value="dark">Dark</option>
-                    <option value="light">Light</option>
-                  </select>
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Accent Color</div>
-                    <div className="m3-pref-row-sub">Highlights & progress bars</div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
-                    {ACCENT_PRESETS.map((hex) => (
-                      <button
-                        key={hex}
-                        onClick={() => void updateSettings({ accentColor: hex, useSystemAccent: false })}
-                        style={{
-                          width: 24,
-                          height: 24,
-                          borderRadius: '50%',
-                          background: hex,
-                          border:
-                            settings.accentColor.toLowerCase() === hex.toLowerCase()
-                              ? '2.5px solid #fff'
-                              : '1px solid rgba(255,255,255,0.2)',
-                        }}
-                        aria-label={`Accent ${hex}`}
-                      />
-                    ))}
-                  </div>
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Show Unread Badges</div>
-                    <div className="m3-pref-row-sub">Unread count on poster cards</div>
-                  </div>
-                  <Toggle
-                    on={settings.showUnreadBadges}
-                    onToggle={() => void updateSettings({ showUnreadBadges: !settings.showUnreadBadges })}
-                  />
-                </div>
-              </div>
-
-              {/* Reader Defaults & Filters */}
-              <div className="m3-pref-group-title">Reader</div>
-              <div className="m3-pref-group">
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Reading Mode</div>
-                  </div>
-                  <select
-                    className="m3-select"
-                    value={settings.defaultReadingMode}
-                    onChange={(e) =>
-                      void updateSettings({ defaultReadingMode: e.target.value as ReadingMode })
-                    }
-                  >
-                    <option value="single">Single Page</option>
-                    <option value="double">Double Spread</option>
-                    <option value="webtoon">Webtoon</option>
-                  </select>
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Reading Direction</div>
-                  </div>
-                  <select
-                    className="m3-select"
-                    value={settings.defaultDirection}
-                    onChange={(e) =>
-                      void updateSettings({ defaultDirection: e.target.value as ReadingDirection })
-                    }
-                  >
-                    <option value="rtl">Right to Left (Manga)</option>
-                    <option value="ltr">Left to Right (Comic)</option>
-                  </select>
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Fit Mode</div>
-                  </div>
-                  <select
-                    className="m3-select"
-                    value={settings.defaultFitMode}
-                    onChange={(e) => void updateSettings({ defaultFitMode: e.target.value as FitMode })}
-                  >
-                    <option value="contain">Fit Screen</option>
-                    <option value="width">Fit Width</option>
-                    <option value="height">Fit Height</option>
-                    <option value="original">Original</option>
-                  </select>
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Reader Background</div>
-                  </div>
-                  <select
-                    className="m3-select"
-                    value={settings.readerBackground}
-                    onChange={(e) =>
-                      void updateSettings({
-                        readerBackground: e.target.value as 'theme' | 'black' | 'charcoal' | 'paper',
-                      })
-                    }
-                  >
-                    <option value="black">AMOLED Black</option>
-                    <option value="charcoal">Charcoal</option>
-                    <option value="paper">Warm Paper</option>
-                    <option value="theme">App Theme</option>
-                  </select>
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Brightness ({settings.brightness}%)</div>
-                  </div>
-                  <input
-                    type="range"
-                    className="m3-range"
-                    min={40}
-                    max={150}
-                    value={settings.brightness}
-                    onChange={(e) => void updateSettings({ brightness: Number(e.target.value) })}
-                  />
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Warmth / Blue Light ({settings.warmth}%)</div>
-                  </div>
-                  <input
-                    type="range"
-                    className="m3-range"
-                    min={0}
-                    max={60}
-                    value={settings.warmth}
-                    onChange={(e) => void updateSettings({ warmth: Number(e.target.value) })}
-                  />
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Preload Pages ({settings.preloadCount ?? 3})</div>
-                  </div>
-                  <input
-                    type="range"
-                    className="m3-range"
-                    min={1}
-                    max={10}
-                    value={settings.preloadCount ?? 3}
-                    onChange={(e) => void updateSettings({ preloadCount: Number(e.target.value) })}
-                  />
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Tap Zones</div>
-                    <div className="m3-pref-row-sub">Left/Right tap to turn pages</div>
-                  </div>
-                  <Toggle
-                    on={settings.enableClickZones}
-                    onToggle={() => void updateSettings({ enableClickZones: !settings.enableClickZones })}
-                  />
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Page Number Overlay</div>
-                  </div>
-                  <Toggle
-                    on={settings.showPageNumberOverlay}
-                    onToggle={() =>
-                      void updateSettings({ showPageNumberOverlay: !settings.showPageNumberOverlay })
-                    }
-                  />
-                </div>
-              </div>
-
-              {/* Library & Storage */}
-              <div className="m3-pref-group-title">Library & Storage</div>
-              <div className="m3-pref-group">
-                {libraries.map((lib) => (
-                  <div key={lib.id} className="m3-pref-row">
-                    <div style={{ minWidth: 0, flex: 1 }}>
-                      <div className="m3-pref-row-title">{lib.name}</div>
-                      <div className="m3-pref-row-sub" style={{ wordBreak: 'break-all' }}>
-                        {lib.path} · {lib.seriesCount} series
-                      </div>
-                    </div>
-                    <button
-                      className="m3-icon-btn"
-                      onClick={async () => {
-                        await window.akasha.removeLibrary(lib.id);
-                        await refreshAll();
-                        toast('Library removed', 'info');
-                      }}
-                      aria-label="Remove library"
-                    >
-                      <Trash2 size={18} color="var(--m3-danger)" />
-                    </button>
-                  </div>
-                ))}
-                <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                  <button className="m3-pill-btn" onClick={() => void addLibraryFolder()}>
-                    <FolderPlus size={15} /> Custom Path
-                  </button>
-                  <button
-                    className="m3-pill-btn tonal"
-                    onClick={() => void addAndroidPresetFolder('/storage/emulated/0/Download')}
-                  >
-                    + /Download
-                  </button>
-                  <button
-                    className="m3-pill-btn tonal"
-                    onClick={() => void addAndroidPresetFolder('/storage/emulated/0/Manga')}
-                  >
-                    + /Manga
-                  </button>
-                  <button className="m3-pill-btn tonal" onClick={() => void handleAddGdrive()}>
-                    + Google Drive
-                  </button>
-                  <button
-                    className="m3-pill-btn tonal"
-                    onClick={() => void scanAllLibraries(false)}
-                    disabled={isScanning}
-                  >
-                    <RefreshCw size={15} className={isScanning ? 'spin' : ''} /> Rescan
-                  </button>
-                  <button
-                    className="m3-pill-btn tonal"
-                    onClick={() => void scanAllLibraries(true)}
-                    disabled={isScanning}
-                  >
-                    Rebuild Covers
-                  </button>
-                </div>
-                <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                  <button
-                    className="m3-pill-btn tonal"
-                    onClick={() => void runBatchMetadataFetch()}
-                    disabled={Boolean(metadataFetchStatus)}
-                  >
-                    <Sparkles size={15} />{' '}
-                    {metadataFetchStatus
-                      ? `Metadata ${metadataFetchStatus.current}/${metadataFetchStatus.total}`
-                      : 'Fetch Missing Metadata'}
-                  </button>
-                  <button
-                    className="m3-pill-btn tonal"
-                    onClick={() => void runDeepNsfwScan()}
-                    disabled={Boolean(nsfwScanStatus)}
-                  >
-                    <ShieldAlert size={15} />{' '}
-                    {nsfwScanStatus
-                      ? `Scanning ${nsfwScanStatus.current}/${nsfwScanStatus.total}`
-                      : 'Deep NSFW Scan'}
-                  </button>
-                  <button
-                    className="m3-pill-btn tonal"
-                    onClick={async () => {
-                      if (hasDemo) {
-                        await window.akasha.removeDemoLibrary();
-                        toast('Demo library removed', 'info');
-                      } else {
-                        await window.akasha.addDemoLibrary();
-                        toast('Demo library added', 'success');
-                      }
-                      await refreshAll();
-                    }}
-                  >
-                    {hasDemo ? 'Remove Demo' : 'Load Demo'}
-                  </button>
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Auto-Fetch Metadata</div>
-                  </div>
-                  <Toggle
-                    on={settings.autoFetchMetadata}
-                    onToggle={() =>
-                      void updateSettings({ autoFetchMetadata: !settings.autoFetchMetadata })
-                    }
-                  />
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Auto-Detect NSFW</div>
-                  </div>
-                  <Toggle
-                    on={settings.autoDetectNsfw}
-                    onToggle={() => void updateSettings({ autoDetectNsfw: !settings.autoDetectNsfw })}
-                  />
-                </div>
-              </div>
-
-              {/* Online & Privacy */}
-              <div className="m3-pref-group-title">Online, Sync & Privacy</div>
-              <div className="m3-pref-group">
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Online Language</div>
-                  </div>
-                  <select
-                    className="m3-select"
-                    value={settings.onlineLanguage ?? 'prefer_en'}
-                    onChange={(e) =>
-                      void updateSettings({
-                        onlineLanguage: e.target.value as 'prefer_en' | 'en' | 'all',
-                      })
-                    }
-                  >
-                    <option value="prefer_en">Prefer English</option>
-                    <option value="en">English Only</option>
-                    <option value="all">All Languages</option>
-                  </select>
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Google Drive Auto-Sync</div>
-                  </div>
-                  <select
-                    className="m3-select"
-                    value={settings.gdriveSyncIntervalMin ?? 0}
-                    onChange={(e) =>
-                      void updateSettings({ gdriveSyncIntervalMin: Number(e.target.value) })
-                    }
-                  >
-                    <option value={0}>Manual</option>
-                    <option value={5}>Every 5m</option>
-                    <option value={15}>Every 15m</option>
-                    <option value={30}>Every 30m</option>
-                    <option value={60}>Every 60m</option>
-                  </select>
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Show Local NSFW (18+)</div>
-                  </div>
-                  <Toggle on={settings.showNsfw} onToggle={() => void toggleShowNsfw()} />
-                </div>
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Show Online NSFW (18+)</div>
-                  </div>
-                  <Toggle on={settings.showOnlineNsfw} onToggle={() => void toggleShowOnlineNsfw()} />
-                </div>
-                {sourceHealth && (
-                  <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
-                      <Activity size={15} color="var(--m3-primary)" />
-                      <span style={{ fontSize: 13, fontWeight: 600 }}>Source Health</span>
-                    </div>
-                    {sourceHealth.map((h) => (
-                      <span key={h.id} className="m3-badge">
-                        {h.name}: {h.ok ? `${h.latencyMs}ms` : 'down'}
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {/* Cache & Scan History */}
-              {cacheBreakdown && (
+              {moreSection === 'hub' && (
                 <>
-                  <div className="m3-pref-group-title">
-                    Cache ({formatBytes(cacheBreakdown.totalBytes)})
-                  </div>
                   <div className="m3-pref-group">
-                    <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                      <button
-                        className="m3-pill-btn tonal"
-                        onClick={async () => {
-                          await window.akasha.clearCacheScope('covers');
-                          refreshMoreData();
-                          toast('Cover cache cleared', 'info');
-                        }}
-                      >
-                        Clear Covers ({formatBytes(cacheBreakdown.coversBytes)})
-                      </button>
-                      <button
-                        className="m3-pill-btn tonal"
-                        onClick={async () => {
-                          await window.akasha.clearCacheScope('gdrive');
-                          refreshMoreData();
-                          toast('GDrive cache cleared', 'info');
-                        }}
-                      >
-                        Clear GDrive ({formatBytes(cacheBreakdown.gdriveBytes)})
-                      </button>
-                      <button
-                        className="m3-pill-btn tonal"
-                        onClick={async () => {
-                          await window.akasha.clearCacheScope('all');
-                          refreshMoreData();
-                          toast('All cache cleared', 'info');
-                        }}
-                      >
-                        Clear All
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              {scanReports.length > 0 && (
-                <>
-                  <div className="m3-pref-group-title">Recent Scans</div>
-                  <div className="m3-pref-group">
-                    {scanReports.slice(0, 3).map((r, i) => (
-                      <div key={i} className="m3-pref-row">
+                    <button className="m3-pref-row" onClick={() => setMoreSection('collections')}>
+                      <div className="m3-pref-leading">
+                        <Layers size={20} color="var(--m3-primary)" />
                         <div>
-                          <div className="m3-pref-row-title">{r.libraryName}</div>
+                          <div className="m3-pref-row-title">Collections</div>
+                          <div className="m3-pref-row-sub">{collections.length} collections</div>
+                        </div>
+                      </div>
+                      <ChevronRight size={18} color="var(--m3-on-surface-var)" />
+                    </button>
+                    <button className="m3-pref-row" onClick={() => setMoreSection('appearance')}>
+                      <div className="m3-pref-leading">
+                        <Palette size={20} color="var(--m3-primary)" />
+                        <div>
+                          <div className="m3-pref-row-title">Appearance</div>
+                          <div className="m3-pref-row-sub">Theme, accent color & badges</div>
+                        </div>
+                      </div>
+                      <ChevronRight size={18} color="var(--m3-on-surface-var)" />
+                    </button>
+                    <button className="m3-pref-row" onClick={() => setMoreSection('reader')}>
+                      <div className="m3-pref-leading">
+                        <SlidersHorizontal size={20} color="var(--m3-primary)" />
+                        <div>
+                          <div className="m3-pref-row-title">Reader</div>
+                          <div className="m3-pref-row-sub">Mode, direction, fit, warmth & tap zones</div>
+                        </div>
+                      </div>
+                      <ChevronRight size={18} color="var(--m3-on-surface-var)" />
+                    </button>
+                    <button className="m3-pref-row" onClick={() => setMoreSection('library')}>
+                      <div className="m3-pref-leading">
+                        <FolderPlus size={20} color="var(--m3-primary)" />
+                        <div>
+                          <div className="m3-pref-row-title">Library & Storage</div>
                           <div className="m3-pref-row-sub">
-                            {r.totalScanned} scanned · +{r.newChapters} chapters ·{' '}
-                            {formatRelativeTime(r.finishedAt)}
+                            {libraries.length} folders · Metadata & NSFW scan
                           </div>
                         </div>
-                        <CheckCircle2 size={16} color="var(--m3-primary)" />
                       </div>
-                    ))}
+                      <ChevronRight size={18} color="var(--m3-on-surface-var)" />
+                    </button>
+                    <button className="m3-pref-row" onClick={() => setMoreSection('online')}>
+                      <div className="m3-pref-leading">
+                        <Globe size={20} color="var(--m3-primary)" />
+                        <div>
+                          <div className="m3-pref-row-title">Online, Sync & Privacy</div>
+                          <div className="m3-pref-row-sub">Language, NSFW filters & source health</div>
+                        </div>
+                      </div>
+                      <ChevronRight size={18} color="var(--m3-on-surface-var)" />
+                    </button>
+                    <button className="m3-pref-row" onClick={() => setMoreSection('storage')}>
+                      <div className="m3-pref-leading">
+                        <Database size={20} color="var(--m3-primary)" />
+                        <div>
+                          <div className="m3-pref-row-title">Cache & Scan History</div>
+                          <div className="m3-pref-row-sub">
+                            {cacheBreakdown ? formatBytes(cacheBreakdown.totalBytes) : 'Inspect cache'}
+                          </div>
+                        </div>
+                      </div>
+                      <ChevronRight size={18} color="var(--m3-on-surface-var)" />
+                    </button>
+                  </div>
+
+                  <div className="m3-pref-group">
+                    <div className="m3-pref-row">
+                      <div className="m3-pref-leading">
+                        <Info size={20} color="var(--m3-on-surface-var)" />
+                        <div>
+                          <div className="m3-pref-row-title">Akasha for Android</div>
+                          <div className="m3-pref-row-sub">
+                            v{systemInfo?.appVersion ?? '6.5.1'} · Standalone Mobile Edition
+                          </div>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </>
               )}
 
-              <div className="m3-pref-group-title">About</div>
-              <div className="m3-pref-group">
-                <div className="m3-pref-row">
-                  <div>
-                    <div className="m3-pref-row-title">Akasha for Android</div>
-                    <div className="m3-pref-row-sub">
-                      v{systemInfo?.appVersion ?? '6.5.1'} · Standalone Mobile Edition
+              {moreSection === 'collections' && (
+                <div className="m3-pref-group" style={{ padding: 14 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <span style={{ fontSize: 13, color: 'var(--m3-on-surface-var)' }}>
+                      {collections.length} collections
+                    </span>
+                    <button className="m3-pill-btn" onClick={() => void handleCreateCollection()}>
+                      <Plus size={15} /> New
+                    </button>
+                  </div>
+                  {collections.length === 0 ? (
+                    <div style={{ textAlign: 'center', padding: 24, color: 'var(--m3-on-surface-var)' }}>
+                      No collections yet.
+                    </div>
+                  ) : (
+                    collections.map((c) => (
+                      <div key={c.id} className="m3-pref-row" style={{ paddingLeft: 0, paddingRight: 0 }}>
+                        <button
+                          style={{ textAlign: 'left', flex: 1 }}
+                          onClick={() => {
+                            setAppMode('local');
+                            setLibCollectionId(c.id);
+                            setTab('library');
+                          }}
+                        >
+                          <div className="m3-pref-row-title">{c.name}</div>
+                          <div className="m3-pref-row-sub">{c.seriesCount} series</div>
+                        </button>
+                        <button
+                          className="m3-icon-btn"
+                          onClick={async () => {
+                            await window.akasha.deleteCollection(c.id);
+                            await refreshAll();
+                            toast('Collection deleted', 'info');
+                          }}
+                        >
+                          <Trash2 size={17} color="var(--m3-danger)" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+
+              {moreSection === 'appearance' && (
+                <div className="m3-pref-group">
+                  <div className="m3-pref-row">
+                    <div>
+                      <div className="m3-pref-row-title">Theme</div>
+                      <div className="m3-pref-row-sub">Material You Dark or Light</div>
+                    </div>
+                    <select
+                      className="m3-select"
+                      value={settings.theme}
+                      onChange={(e) => void updateSettings({ theme: e.target.value as ThemeMode })}
+                    >
+                      <option value="system">System</option>
+                      <option value="dark">Dark</option>
+                      <option value="light">Light</option>
+                    </select>
+                  </div>
+                  <div className="m3-pref-row">
+                    <div>
+                      <div className="m3-pref-row-title">Accent Color</div>
+                    </div>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      {ACCENT_PRESETS.map((hex) => (
+                        <button
+                          key={hex}
+                          onClick={() => void updateSettings({ accentColor: hex, useSystemAccent: false })}
+                          style={{
+                            width: 24,
+                            height: 24,
+                            borderRadius: '50%',
+                            background: hex,
+                            border:
+                              settings.accentColor.toLowerCase() === hex.toLowerCase()
+                                ? '2.5px solid #fff'
+                                : '1px solid rgba(255,255,255,0.2)',
+                          }}
+                          aria-label={`Accent ${hex}`}
+                        />
+                      ))}
                     </div>
                   </div>
+                  <div className="m3-pref-row">
+                    <div>
+                      <div className="m3-pref-row-title">Show Unread Badges</div>
+                    </div>
+                    <Toggle
+                      on={settings.showUnreadBadges}
+                      onToggle={() => void updateSettings({ showUnreadBadges: !settings.showUnreadBadges })}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {moreSection === 'reader' && (
+                <div className="m3-pref-group">
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Reading Mode</div>
+                    <select
+                      className="m3-select"
+                      value={settings.defaultReadingMode}
+                      onChange={(e) =>
+                        void updateSettings({ defaultReadingMode: e.target.value as ReadingMode })
+                      }
+                    >
+                      <option value="single">Single Page</option>
+                      <option value="double">Double Spread</option>
+                      <option value="webtoon">Webtoon</option>
+                    </select>
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Direction</div>
+                    <select
+                      className="m3-select"
+                      value={settings.defaultDirection}
+                      onChange={(e) =>
+                        void updateSettings({ defaultDirection: e.target.value as ReadingDirection })
+                      }
+                    >
+                      <option value="rtl">RTL (Manga)</option>
+                      <option value="ltr">LTR (Comic)</option>
+                    </select>
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Fit Mode</div>
+                    <select
+                      className="m3-select"
+                      value={settings.defaultFitMode}
+                      onChange={(e) => void updateSettings({ defaultFitMode: e.target.value as FitMode })}
+                    >
+                      <option value="contain">Fit Screen</option>
+                      <option value="width">Fit Width</option>
+                      <option value="height">Fit Height</option>
+                      <option value="original">Original</option>
+                    </select>
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Background</div>
+                    <select
+                      className="m3-select"
+                      value={settings.readerBackground}
+                      onChange={(e) =>
+                        void updateSettings({
+                          readerBackground: e.target.value as 'theme' | 'black' | 'charcoal' | 'paper',
+                        })
+                      }
+                    >
+                      <option value="black">AMOLED Black</option>
+                      <option value="charcoal">Charcoal</option>
+                      <option value="paper">Warm Paper</option>
+                      <option value="theme">App Theme</option>
+                    </select>
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Brightness ({settings.brightness}%)</div>
+                    <input
+                      type="range"
+                      className="m3-range"
+                      min={40}
+                      max={150}
+                      value={settings.brightness}
+                      onChange={(e) => void updateSettings({ brightness: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Warmth ({settings.warmth}%)</div>
+                    <input
+                      type="range"
+                      className="m3-range"
+                      min={0}
+                      max={60}
+                      value={settings.warmth}
+                      onChange={(e) => void updateSettings({ warmth: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Preload ({settings.preloadCount ?? 3} pages)</div>
+                    <input
+                      type="range"
+                      className="m3-range"
+                      min={1}
+                      max={10}
+                      value={settings.preloadCount ?? 3}
+                      onChange={(e) => void updateSettings({ preloadCount: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="m3-pref-row">
+                    <div>
+                      <div className="m3-pref-row-title">Tap Zones</div>
+                      <div className="m3-pref-row-sub">Left/Right tap to turn pages</div>
+                    </div>
+                    <Toggle
+                      on={settings.enableClickZones}
+                      onToggle={() => void updateSettings({ enableClickZones: !settings.enableClickZones })}
+                    />
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Page Number Overlay</div>
+                    <Toggle
+                      on={settings.showPageNumberOverlay}
+                      onToggle={() =>
+                        void updateSettings({ showPageNumberOverlay: !settings.showPageNumberOverlay })
+                      }
+                    />
+                  </div>
+                </div>
+              )}
+
+              {moreSection === 'library' && (
+                <div className="m3-pref-group">
+                  {libraries.map((lib) => (
+                    <div key={lib.id} className="m3-pref-row">
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="m3-pref-row-title">{lib.name}</div>
+                        <div className="m3-pref-row-sub" style={{ wordBreak: 'break-all' }}>
+                          {lib.path} · {lib.seriesCount} series
+                        </div>
+                      </div>
+                      <button
+                        className="m3-icon-btn"
+                        onClick={async () => {
+                          await window.akasha.removeLibrary(lib.id);
+                          await refreshAll();
+                          toast('Library removed', 'info');
+                        }}
+                      >
+                        <Trash2 size={18} color="var(--m3-danger)" />
+                      </button>
+                    </div>
+                  ))}
+                  <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                    <button className="m3-pill-btn" onClick={() => void addLibraryFolder()}>
+                      <FolderPlus size={15} /> Add Folder
+                    </button>
+                    <button
+                      className="m3-pill-btn tonal"
+                      onClick={() => void addAndroidPresetFolder('/storage/emulated/0/Download')}
+                    >
+                      + /Download
+                    </button>
+                    <button
+                      className="m3-pill-btn tonal"
+                      onClick={() => void addAndroidPresetFolder('/storage/emulated/0/Manga')}
+                    >
+                      + /Manga
+                    </button>
+                    <button className="m3-pill-btn tonal" onClick={() => void handleAddGdrive()}>
+                      + Google Drive
+                    </button>
+                    <button
+                      className="m3-pill-btn tonal"
+                      onClick={() => void scanAllLibraries(false)}
+                      disabled={isScanning}
+                    >
+                      <RefreshCw size={15} className={isScanning ? 'spin' : ''} /> Rescan
+                    </button>
+                    <button
+                      className="m3-pill-btn tonal"
+                      onClick={() => void scanAllLibraries(true)}
+                      disabled={isScanning}
+                    >
+                      Rebuild Covers
+                    </button>
+                  </div>
+                  <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                    <button
+                      className="m3-pill-btn tonal"
+                      onClick={() => void runBatchMetadataFetch()}
+                      disabled={Boolean(metadataFetchStatus)}
+                    >
+                      <Sparkles size={15} />{' '}
+                      {metadataFetchStatus
+                        ? `Metadata ${metadataFetchStatus.current}/${metadataFetchStatus.total}`
+                        : 'Fetch Metadata'}
+                    </button>
+                    <button
+                      className="m3-pill-btn tonal"
+                      onClick={() => void runDeepNsfwScan()}
+                      disabled={Boolean(nsfwScanStatus)}
+                    >
+                      <ShieldAlert size={15} />{' '}
+                      {nsfwScanStatus
+                        ? `Scanning ${nsfwScanStatus.current}/${nsfwScanStatus.total}`
+                        : 'Deep NSFW Scan'}
+                    </button>
+                    <button
+                      className="m3-pill-btn tonal"
+                      onClick={async () => {
+                        if (hasDemo) {
+                          await window.akasha.removeDemoLibrary();
+                          toast('Demo library removed', 'info');
+                        } else {
+                          await window.akasha.addDemoLibrary();
+                          toast('Demo library added', 'success');
+                        }
+                        await refreshAll();
+                      }}
+                    >
+                      {hasDemo ? 'Remove Demo' : 'Load Demo'}
+                    </button>
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Auto-Fetch Metadata</div>
+                    <Toggle
+                      on={settings.autoFetchMetadata}
+                      onToggle={() =>
+                        void updateSettings({ autoFetchMetadata: !settings.autoFetchMetadata })
+                      }
+                    />
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Auto-Detect NSFW</div>
+                    <Toggle
+                      on={settings.autoDetectNsfw}
+                      onToggle={() => void updateSettings({ autoDetectNsfw: !settings.autoDetectNsfw })}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {moreSection === 'online' && (
+                <div className="m3-pref-group">
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Online Language</div>
+                    <select
+                      className="m3-select"
+                      value={settings.onlineLanguage ?? 'prefer_en'}
+                      onChange={(e) =>
+                        void updateSettings({
+                          onlineLanguage: e.target.value as 'prefer_en' | 'en' | 'all',
+                        })
+                      }
+                    >
+                      <option value="prefer_en">Prefer English</option>
+                      <option value="en">English Only</option>
+                      <option value="all">All Languages</option>
+                    </select>
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Google Drive Auto-Sync</div>
+                    <select
+                      className="m3-select"
+                      value={settings.gdriveSyncIntervalMin ?? 0}
+                      onChange={(e) =>
+                        void updateSettings({ gdriveSyncIntervalMin: Number(e.target.value) })
+                      }
+                    >
+                      <option value={0}>Manual</option>
+                      <option value={5}>Every 5m</option>
+                      <option value={15}>Every 15m</option>
+                      <option value={30}>Every 30m</option>
+                      <option value={60}>Every 60m</option>
+                    </select>
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Show Local NSFW (18+)</div>
+                    <Toggle on={settings.showNsfw} onToggle={() => void toggleShowNsfw()} />
+                  </div>
+                  <div className="m3-pref-row">
+                    <div className="m3-pref-row-title">Show Online NSFW (18+)</div>
+                    <Toggle on={settings.showOnlineNsfw} onToggle={() => void toggleShowOnlineNsfw()} />
+                  </div>
+                  {sourceHealth && (
+                    <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+                        <Activity size={15} color="var(--m3-primary)" />
+                        <span style={{ fontSize: 13, fontWeight: 600 }}>Source Health</span>
+                      </div>
+                      {sourceHealth.map((h) => (
+                        <span key={h.id} className="m3-badge">
+                          {h.name}: {h.ok ? `${h.latencyMs}ms` : 'down'}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {moreSection === 'storage' && (
+                <>
+                  {cacheBreakdown && (
+                    <div className="m3-pref-group">
+                      <div className="m3-pref-row">
+                        <div className="m3-pref-row-title">Total Cache</div>
+                        <span>{formatBytes(cacheBreakdown.totalBytes)}</span>
+                      </div>
+                      <div className="m3-pref-row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                        <button
+                          className="m3-pill-btn tonal"
+                          onClick={async () => {
+                            await window.akasha.clearCacheScope('covers');
+                            refreshMoreData();
+                            toast('Cover cache cleared', 'info');
+                          }}
+                        >
+                          Clear Covers ({formatBytes(cacheBreakdown.coversBytes)})
+                        </button>
+                        <button
+                          className="m3-pill-btn tonal"
+                          onClick={async () => {
+                            await window.akasha.clearCacheScope('gdrive');
+                            refreshMoreData();
+                            toast('GDrive cache cleared', 'info');
+                          }}
+                        >
+                          Clear GDrive ({formatBytes(cacheBreakdown.gdriveBytes)})
+                        </button>
+                        <button
+                          className="m3-pill-btn tonal"
+                          onClick={async () => {
+                            await window.akasha.clearCacheScope('all');
+                            refreshMoreData();
+                            toast('All cache cleared', 'info');
+                          }}
+                        >
+                          Clear All
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                  {scanReports.length > 0 && (
+                    <div className="m3-pref-group">
+                      {scanReports.slice(0, 5).map((r, i) => (
+                        <div key={i} className="m3-pref-row">
+                          <div>
+                            <div className="m3-pref-row-title">{r.libraryName}</div>
+                            <div className="m3-pref-row-sub">
+                              {r.totalScanned} scanned · +{r.newChapters} chapters ·{' '}
+                              {formatRelativeTime(r.finishedAt)}
+                            </div>
+                          </div>
+                          <CheckCircle2 size={16} color="var(--m3-primary)" />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
             </>
           )}
         </main>
