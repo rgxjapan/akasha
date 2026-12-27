@@ -65,7 +65,7 @@ jobs:
           includeUpdaterJson: true
 
   release-win10:
-    if: ${{ github.ref_name != 'v6.5.1' }}
+    if: ${{ endsWith(github.ref_name, '-win10') || (github.event_name == 'workflow_dispatch' && endsWith(inputs.tag, '-win10')) }}
     runs-on: windows-latest
     steps:
       - name: Resolve tag & version
