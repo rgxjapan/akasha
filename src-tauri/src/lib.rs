@@ -1204,6 +1204,11 @@ async fn stats_get(state: State<'_, AppState>) -> CmdResult<LibraryStats> {
 }
 
 #[tauri::command]
+fn gdrive_clear_stream_cache(state: State<'_, AppState>) {
+    state.cache.clear_gdrive_stream();
+}
+
+#[tauri::command]
 async fn cache_clear(state: State<'_, AppState>) -> CmdResult<()> {
     let cache = state.cache.clone();
     blocking(move || cache.clear_all()).await
@@ -1632,8 +1637,8 @@ async fn handle_protocol_request(app: AppHandle, request: tauri::http::Request<V
                 return respond_text(StatusCode::NOT_FOUND, "Chapter not found");
             };
             if chapter.format == "gdrive" {
-                match gdrive::read_gdrive_page_cached(&state.http, &state.cache, &chapter, page_index).await {
-                    Some((name, bytes)) => respond(StatusCode::OK, get_mime_type(&name), "public, max-age=86400", bytes),
+                match gdrive::stream_gdrive_page(&state.http, &state.cache, &chapter, page_index).await {
+                    Some((name, bytes)) => respond(StatusCode::OK, get_mime_type(&name), "no-store", bytes),
                     None => respond_text(StatusCode::BAD_GATEWAY, "Failed to load Google Drive page"),
                 }
             } else {
@@ -1879,6 +1884,7 @@ pub fn run() {
             cache_get_breakdown,
             cache_clear_scope,
             cache_rebuild_covers,
+            gdrive_clear_stream_cache,
             online_get_genres,
             online_browse,
             online_detail,

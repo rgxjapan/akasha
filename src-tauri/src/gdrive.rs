@@ -212,8 +212,8 @@ pub fn parse_gdrive_pages_json(sub_key: &str) -> Vec<GdrivePageRef> {
     serde_json::from_str::<Vec<GdrivePageRef>>(sub_key).unwrap_or_default()
 }
 
-/// Serves a chapter image on demand, caching it locally under `cache/gdrive/` for instant subsequent reads.
-pub async fn read_gdrive_page_cached(
+/// Streams a chapter image on demand using a bounded in-memory LRU buffer (never persisted to disk).
+pub async fn stream_gdrive_page(
     http: &Client,
     cache: &CacheManager,
     chapter: &Chapter,
@@ -221,23 +221,12 @@ pub async fn read_gdrive_page_cached(
 ) -> Option<(String, Vec<u8>)> {
     let pages = parse_gdrive_pages_json(&chapter.sub_key);
     let page = pages.get(page_index)?;
-    let cached_path = cache.gdrive_page_path(&page.id, &page.name);
-    if cached_path.is_file() {
-        if let Ok(bytes) = tokio::fs::read(&cached_path).await {
-            if !bytes.is_empty() {
-                return Some((page.name.clone(), bytes));
-            }
-        }
+    if let Some(hit) = cache.get_gdrive_stream_page(&page.id) {
+        return Some(hit);
     }
 
     let bytes = fetch_gdrive_image_bytes(http, &page.id).await?;
-    let tmp_path = cached_path.with_extension("tmp");
-    if let Some(parent) = cached_path.parent() {
-        let _ = tokio::fs::create_dir_all(parent).await;
-    }
-    if tokio::fs::write(&tmp_path, &bytes).await.is_ok() {
-        let _ = tokio::fs::rename(&tmp_path, &cached_path).await;
-    }
+    cache.put_gdrive_stream_page(page.id.clone(), page.name.clone(), bytes.clone());
     Some((page.name.clone(), bytes))
 }
 

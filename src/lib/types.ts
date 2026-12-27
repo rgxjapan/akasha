@@ -524,6 +524,7 @@ export interface AkashaApi {
   clearCache: () => Promise<void>;
   getCacheBreakdown: () => Promise<CacheBreakdown>;
   clearCacheScope: (scope: 'covers' | 'thumbs' | 'gdrive' | 'all') => Promise<CacheBreakdown>;
+  clearGdriveStreamCache: () => Promise<void>;
   rebuildCovers: () => Promise<void>;
   coverExists: (filePath: string | null) => Promise<boolean>;
   getOnlineGenres: () => Promise<string[]>;

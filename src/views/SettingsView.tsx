@@ -1019,9 +1019,9 @@ export function SettingsView() {
 
           <div className="settings-card">
             <div>
-              <div className="settings-card-title">Google Drive Page Cache</div>
+              <div className="settings-card-title">Google Drive Stream Buffer</div>
               <div className="settings-card-desc">
-                Cached pages downloaded on demand from shared Google Drive libraries ({formatBytes(cacheBreakdown?.gdriveBytes ?? 0)})
+                In-memory rolling page buffer for active Google Drive reading (max 12 pages / 32 MB, not saved to disk) ({formatBytes(cacheBreakdown?.gdriveBytes ?? 0)})
               </div>
             </div>
             <button

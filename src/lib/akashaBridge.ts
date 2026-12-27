@@ -181,6 +181,7 @@ export function initAkashaBridge(): void {
     clearCache: () => invoke('cache_clear'),
     getCacheBreakdown: () => invoke('cache_get_breakdown'),
     clearCacheScope: (scope) => invoke('cache_clear_scope', { scope }),
+    clearGdriveStreamCache: () => invoke('gdrive_clear_stream_cache'),
     rebuildCovers: () => invoke('cache_rebuild_covers'),
     coverExists: (filePath) => invoke('series_cover_exists', { filePath }),
 
