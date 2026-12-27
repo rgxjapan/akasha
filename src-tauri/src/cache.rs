@@ -2,10 +2,30 @@
 
 use base64::Engine;
 use image::imageops::FilterType;
+use lru::LruCache;
 use std::fs;
 use std::io::Cursor;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use walkdir::WalkDir;
+
+const GDRIVE_STREAM_MAX_PAGES: usize = 12;
+const GDRIVE_STREAM_MAX_BYTES: usize = 32 * 1024 * 1024;
+
+struct GdriveStreamBuffer {
+    entries: LruCache<String, (String, Vec<u8>)>,
+    total_bytes: usize,
+}
+
+impl GdriveStreamBuffer {
+    fn new() -> Self {
+        Self {
+            entries: LruCache::new(NonZeroUsize::new(GDRIVE_STREAM_MAX_PAGES).unwrap()),
+            total_bytes: 0,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct CacheManager {
@@ -13,6 +33,7 @@ pub struct CacheManager {
     pub covers_dir: PathBuf,
     pub thumbs_dir: PathBuf,
     pub gdrive_dir: PathBuf,
+    gdrive_stream: Arc<Mutex<GdriveStreamBuffer>>,
 }
 
 /// Stable 128-bit FNV-1a hex digest: cache file names must not change between runs.
@@ -54,8 +75,59 @@ impl CacheManager {
         let gdrive_dir = root.join("gdrive");
         let _ = fs::create_dir_all(&covers_dir);
         let _ = fs::create_dir_all(&thumbs_dir);
-        let _ = fs::create_dir_all(&gdrive_dir);
-        Self { root, covers_dir, thumbs_dir, gdrive_dir }
+        // Clean up any legacy persistent Google Drive page cache from older versions
+        if gdrive_dir.exists() {
+            let _ = fs::remove_dir_all(&gdrive_dir);
+        }
+        Self {
+            root,
+            covers_dir,
+            thumbs_dir,
+            gdrive_dir,
+            gdrive_stream: Arc::new(Mutex::new(GdriveStreamBuffer::new())),
+        }
+    }
+
+    pub fn get_gdrive_stream_page(&self, file_id: &str) -> Option<(String, Vec<u8>)> {
+        let mut guard = self.gdrive_stream.lock().ok()?;
+        guard.entries.get(file_id).cloned()
+    }
+
+    pub fn put_gdrive_stream_page(&self, file_id: String, name: String, bytes: Vec<u8>) {
+        let size = bytes.len();
+        if size == 0 || size > GDRIVE_STREAM_MAX_BYTES {
+            return;
+        }
+        let Ok(mut guard) = self.gdrive_stream.lock() else {
+            return;
+        };
+        if let Some((_, prev)) = guard.entries.pop(&file_id) {
+            guard.total_bytes = guard.total_bytes.saturating_sub(prev.len());
+        }
+        while guard.entries.len() >= GDRIVE_STREAM_MAX_PAGES
+            || guard.total_bytes.saturating_add(size) > GDRIVE_STREAM_MAX_BYTES
+        {
+            let Some((_, (_, evicted))) = guard.entries.pop_lru() else {
+                break;
+            };
+            guard.total_bytes = guard.total_bytes.saturating_sub(evicted.len());
+        }
+        guard.total_bytes = guard.total_bytes.saturating_add(size);
+        guard.entries.put(file_id, (name, bytes));
+    }
+
+    pub fn clear_gdrive_stream(&self) {
+        if let Ok(mut guard) = self.gdrive_stream.lock() {
+            guard.entries.clear();
+            guard.total_bytes = 0;
+        }
+    }
+
+    pub fn gdrive_stream_bytes(&self) -> u64 {
+        self.gdrive_stream
+            .lock()
+            .map(|g| g.total_bytes as u64)
+            .unwrap_or(0)
     }
 
     pub fn gdrive_page_path(&self, file_id: &str, name: &str) -> PathBuf {
@@ -126,18 +198,20 @@ impl CacheManager {
                 let _ = fs::create_dir_all(&self.thumbs_dir);
             }
             "gdrive" => {
-                let _ = fs::remove_dir_all(&self.gdrive_dir);
-                let _ = fs::create_dir_all(&self.gdrive_dir);
+                self.clear_gdrive_stream();
+                if self.gdrive_dir.exists() {
+                    let _ = fs::remove_dir_all(&self.gdrive_dir);
+                }
             }
             _ => self.clear_all(),
         }
     }
 
     pub fn clear_all(&self) {
+        self.clear_gdrive_stream();
         let _ = fs::remove_dir_all(&self.root);
         let _ = fs::create_dir_all(&self.covers_dir);
         let _ = fs::create_dir_all(&self.thumbs_dir);
-        let _ = fs::create_dir_all(&self.gdrive_dir);
     }
 
     pub fn dir_size_bytes(path: &Path) -> u64 {
@@ -153,7 +227,7 @@ impl CacheManager {
     pub fn breakdown(&self) -> crate::models::CacheBreakdown {
         let covers_bytes = Self::dir_size_bytes(&self.covers_dir);
         let thumbs_bytes = Self::dir_size_bytes(&self.thumbs_dir);
-        let gdrive_bytes = Self::dir_size_bytes(&self.gdrive_dir);
+        let gdrive_bytes = self.gdrive_stream_bytes();
         let total_bytes = Self::dir_size_bytes(&self.root);
         crate::models::CacheBreakdown {
             covers_bytes,
@@ -184,5 +258,28 @@ mod tests {
         assert_eq!(stable_hash("chapter:a"), stable_hash("chapter:a"));
         assert_ne!(stable_hash("chapter:a"), stable_hash("chapter:b"));
         assert_eq!(stable_hash("x").len(), 32);
+    }
+
+    #[test]
+    fn gdrive_stream_buffer_evicts_and_clears() {
+        let tmp = std::env::temp_dir().join(format!("akasha-cache-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let legacy_dir = tmp.join("cache").join("gdrive");
+        fs::create_dir_all(&legacy_dir).unwrap();
+        fs::write(legacy_dir.join("old.jpg"), vec![1u8; 64]).unwrap();
+
+        let cache = CacheManager::new(&tmp);
+        assert!(!legacy_dir.exists(), "legacy gdrive disk cache should be cleaned up on startup");
+
+        for i in 0..15 {
+            cache.put_gdrive_stream_page(format!("id-{i}"), format!("{i}.jpg"), vec![i as u8; 16]);
+        }
+        assert!(cache.get_gdrive_stream_page("id-0").is_none());
+        assert!(cache.get_gdrive_stream_page("id-14").is_some());
+        assert_eq!(cache.gdrive_stream_bytes(), (GDRIVE_STREAM_MAX_PAGES * 16) as u64);
+
+        cache.clear_gdrive_stream();
+        assert_eq!(cache.gdrive_stream_bytes(), 0);
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

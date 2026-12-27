@@ -104,6 +104,22 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
   const pdfUrlsRef = useRef<Record<number, string>>({});
   const pdfInFlightRef = useRef(new Set<string>());
   const imgPreloadedRef = useRef(new Set<string>());
+  const imgPreloadMapRef = useRef(new Map<string, HTMLImageElement>());
+
+  const releasePreloadedImgs = useCallback(() => {
+    for (const img of imgPreloadMapRef.current.values()) {
+      img.src = '';
+    }
+    imgPreloadMapRef.current.clear();
+    imgPreloadedRef.current.clear();
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      releasePreloadedImgs();
+      window.akasha.clearGdriveStreamCache().catch(() => {});
+    };
+  }, [releasePreloadedImgs]);
 
   useEffect(() => {
     pdfUrlsRef.current = pdfUrls;
@@ -119,7 +135,8 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     setFailedPages({});
     pdfUrlsRef.current = {};
     pdfInFlightRef.current.clear();
-    imgPreloadedRef.current.clear();
+    releasePreloadedImgs();
+    window.akasha.clearGdriveStreamCache().catch(() => {});
     setZoom(1);
     setPan({ x: 0, y: 0 });
     didInitialScrollRef.current = false;
@@ -197,11 +214,12 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
     return off;
   }, []);
 
-  // Preload current + adjacent pages (deduplicated so flipping pages never double-renders)
+  // Preload current + adjacent pages (rolling 5-page window for GDrive, evicting out-of-window pages)
   useEffect(() => {
     if (!chapter || pages.length === 0) return;
     let alive = true;
-    const count = settings?.preloadCount ?? 3;
+    const isGdrive = chapter.format === 'gdrive';
+    const count = isGdrive ? 5 : (settings?.preloadCount ?? 3);
     const start = Math.max(0, pageIndex - 1);
     const end = Math.min(pages.length - 1, pageIndex + count);
 
@@ -235,6 +253,21 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         }
       })();
     } else {
+      const keepUrls = new Set<string>();
+      for (const i of order) {
+        const u = pages[i]?.url;
+        if (u) keepUrls.add(u);
+      }
+      // Evict preloaded images outside the active rolling window
+      if (isGdrive) {
+        for (const [u, img] of imgPreloadMapRef.current.entries()) {
+          if (!keepUrls.has(u)) {
+            img.src = '';
+            imgPreloadMapRef.current.delete(u);
+            imgPreloadedRef.current.delete(u);
+          }
+        }
+      }
       for (const i of order) {
         const url = pages[i]?.url;
         if (!url || imgPreloadedRef.current.has(url)) continue;
@@ -242,6 +275,7 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
         const img = new Image();
         img.decoding = 'async';
         img.src = url;
+        imgPreloadMapRef.current.set(url, img);
       }
     }
 
@@ -267,25 +301,29 @@ export function ReaderView({ chapterId, initialPage }: ReaderViewProps) {
       .catch(() => {});
   }, [series?.id, mode, direction, fitMode]);
 
-  // Preload next chapter's page list + first 3 pages when approaching the end
+  // Preload next chapter's page list + first pages when approaching the end
   const prefetchedNextChapterRef = useRef<Set<number>>(new Set());
   useEffect(() => {
     if (!chapter || pages.length === 0) return;
     const idx = chapters.findIndex((c) => c.id === chapter.id);
     const upcoming = idx >= 0 && idx < chapters.length - 1 ? chapters[idx + 1] : null;
     if (!upcoming || prefetchedNextChapterRef.current.has(upcoming.id)) return;
-    if (mode !== 'webtoon' && pageIndex < Math.max(0, pages.length - 4)) return;
+    const isGdrive = chapter.format === 'gdrive';
+    const threshold = isGdrive ? 2 : 4;
+    if (mode !== 'webtoon' && pageIndex < Math.max(0, pages.length - threshold)) return;
     prefetchedNextChapterRef.current.add(upcoming.id);
     window.akasha
       .openChapterReader(upcoming.id)
       .then((payload) => {
         if (!payload || payload.chapter.format === 'pdf') return;
-        for (const p of payload.pages.slice(0, 3)) {
+        const limit = isGdrive ? 2 : 3;
+        for (const p of payload.pages.slice(0, limit)) {
           if (p.url && !imgPreloadedRef.current.has(p.url)) {
             imgPreloadedRef.current.add(p.url);
             const img = new Image();
             img.decoding = 'async';
             img.src = p.url;
+            imgPreloadMapRef.current.set(p.url, img);
           }
         }
       })
